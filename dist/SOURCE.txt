@@ -1,0 +1,25 @@
+Psychies No Return Co-op 1.0 - source code
+Based on Twelve Weeks by Kellie - https://github.com/kelliex3/Twelve-Weeks
+
+winmm.dll in this download is the object code of Psychies No Return Co-op 1.0,
+Copyright (C) 2026 Psych, cheese123113, Kellie and the Twelve Weeks contributors.
+You may redistribute it and/or modify it under the terms of the GNU General Public License version 3
+(LICENSE.txt), with the attribution terms of NOTICE.txt and NOTICE-PSYCHIES.txt. It comes with NO WARRANTY.
+
+The complete corresponding source of exactly this version is free of charge here. 1 and 2 are the same source of
+the mod with its build scripts, 3 is the source of the libraries linked into winmm.dll:
+
+1. psychies-no-return-coop-1.0-source.zip, offered next to this download
+   (Nexus Mods: the Files tab. GitHub: the assets of the release).
+2. https://github.com/psychie007/psychies-no-return-coop (tag v1.0)
+3. The libraries, at the fixed versions the build downloads:
+   safetyhook, https://github.com/cursey/safetyhook (commit 629558c64009a7291ba6ed5cfb49187086a27a47)
+   Zydis v4.0.0, https://github.com/zyantific/zydis
+   Zycore v1.4.1, https://github.com/zyantific/zycore-c
+
+How to build it: README.md in the source, section "Building".
+
+It is a modified version of TLOU2 Campaign Co-op by cheese123113 (GPL-3.0,
+https://github.com/cheese123113/TLOU2-Coop), which is built on Twelve Weeks by Kellie and contributors
+(GPL-3.0 with the attribution term in NOTICE.txt). Changed by Psych since 2 December 2026. The licences of
+the libraries and of the code from NdGameSdk and icemesh are in the folder licenses. No game files are included.

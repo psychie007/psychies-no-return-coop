@@ -1,0 +1,56 @@
+Psychies No Return Co-op
+https://github.com/psychie007/psychies-no-return-coop
+
+Copyright (C) 2026 Psych (psychie007)
+Portions Copyright (C) 2026 cheese123113 (TLOU2 Campaign Co-op)
+Portions Copyright (C) Kellie and the Twelve Weeks contributors
+Portions Copyright (C) 2025 ChartedClickers (NdGameSdk, MIT)
+Portions Copyright (C) 2022 icemesh (t2-pak-research, MIT)
+
+Based on Twelve Weeks by Kellie - https://github.com/kelliex3/Twelve-Weeks
+Modified from TLOU2 Campaign Co-op by cheese123113 - https://github.com/cheese123113/TLOU2-Coop
+Modified by Psych since 2 December 2026.
+
+Psychies No Return Co-op is free software under the GNU General Public License,
+version 3 (see LICENSE). It comes with ABSOLUTELY NO WARRANTY. Twelve Weeks'
+attribution term (see NOTICE) stays in force for its parts; this file does not
+change it. The licences of the MIT and BSL code are in licenses/.
+
+
+ATTRIBUTION IS MANDATORY
+(additional terms under sections 7(b) and 7(c) of the GNU GPL version 3)
+
+If you use Psychies No Return Co-op, or any part of it, as the base for your own
+work, you must credit Psychies No Return Co-op. This covers forks, mods,
+frameworks, servers, launchers, libraries, tools and any other work that
+contains, is built on or is ported from Psych's code, its tools, its network
+protocol extensions or its documentation, in whole or in part, modified or not.
+
+To credit it, you must:
+
+1. Keep this NOTICE-PSYCHIES file and every copyright and author notice in the
+   source files you use.
+
+2. Put this attribution in the README (or main description page) of your
+   project, where readers see it without searching:
+
+       Based on Psychies No Return Co-op by Psych - https://github.com/psychie007/psychies-no-return-coop
+
+3. Show the same attribution in the Appropriate Legal Notices of your work
+   (as defined in section 0 of the GPL): its credits screen, about page or
+   about box, release / download page, and --version or help output if it
+   has one.
+
+4. Mark your work as modified and do not present it as Psychies No Return Co-op
+   or as made or endorsed by Psych (section 7(c)).
+
+These terms cover the material that Psych added: the files that say
+"Copyright (C) 2026 Psych" in their first lines, except the parts they name as
+somebody else's, and Psych's own changes to the other files.
+The code of cheese123113, Kellie, the Twelve Weeks contributors and the libraries
+stays under its authors' own terms, so Twelve Weeks' NOTICE and its attribution
+line have to be kept as well.
+
+This term is permitted by section 7 of the GPL, so it may not be removed from
+copies or modified versions. Conveying a work that leaves the attribution out
+is a breach of the license and ends your rights under it (section 8).

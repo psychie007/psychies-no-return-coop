@@ -1,0 +1,27 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {
+      "name": "ninja-release",
+      "displayName": "Ninja + clang-cl (TO1Release)",
+      "description": "clang-cl/lld-link/llvm-ml/llvm-rc from PATH; no vcvars needed.",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build-ninja-release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "TO1Release",
+        "CMAKE_C_COMPILER": "clang-cl",
+        "CMAKE_CXX_COMPILER": "clang-cl"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "ninja-release",
+      "displayName": "Ninja TO1 (Release)",
+      "configurePreset": "ninja-release",
+      "environment": {
+        "TERM": "dumb"
+      }
+    }
+  ]
+}

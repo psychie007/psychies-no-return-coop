@@ -1,0 +1,203 @@
+# Modified for Psychies No Return Co-op by Psych since 2 December 2026. GPL-3.0; terms: NOTICE and, for Psych's changes, NOTICE-PSYCHIES.
+# =============================================================================
+#  Psychies No Return Co-op (from Twelve Weeks, see NOTICE)
+#
+#  One SHARED target -> winmm.dll: the game's statically-imported winmm proxy
+#  and the mod itself in a single file, no separate .asi to load. Third-party:
+#  safetyhook (+Zydis) only.
+#
+#    cmake --preset ninja-release          # clang-cl + Ninja, in an x64 Native Tools prompt
+#    cmake --build --preset ninja-release
+#
+#  This needs only an LLVM toolchain on PATH (clang-cl, lld-link,
+#  llvm-rc, llvm-ml, llvm-lib, llvm-strip) plus an installed MSVC + Windows SDK
+#  for headers/libs, which clang-cl and lld-link locate on their own.
+# =============================================================================
+cmake_minimum_required(VERSION 3.25)
+
+foreach(kind EXE SHARED MODULE)
+    set(CMAKE_${kind}_LINKER_FLAGS_INIT "${CMAKE_${kind}_LINKER_FLAGS_INIT} /MANIFEST:NO")
+endforeach()
+
+project(tlou2-coop VERSION 1.0.0 LANGUAGES C CXX RC)
+
+if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    message(FATAL_ERROR
+        "This project builds with clang-cl only; MSVC cl is untested here (SEH + attribute use, "
+        "see README/CMakePresets.json).")
+endif()
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+set(CMAKE_CONFIGURATION_TYPES "TO1Release" CACHE STRING "" FORCE)
+foreach(lang C CXX)
+    set(CMAKE_${lang}_FLAGS_TO1RELEASE "${CMAKE_${lang}_FLAGS_RELEASE}")
+endforeach()
+foreach(kind EXE SHARED STATIC MODULE)
+    set(CMAKE_${kind}_LINKER_FLAGS_TO1RELEASE "${CMAKE_${kind}_LINKER_FLAGS_RELEASE}")
+endforeach()
+foreach(kind EXE SHARED MODULE)
+    set(CMAKE_${kind}_LINKER_FLAGS_TO1RELEASE "${CMAKE_${kind}_LINKER_FLAGS_TO1RELEASE} /Brepro")
+endforeach()
+
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
+
+include("${CMAKE_CURRENT_SOURCE_DIR}/local-config.cmake" OPTIONAL RESULT_VARIABLE TO1_LOCAL_CONFIG)
+if(NOT TO1_LOCAL_CONFIG)
+    message(FATAL_ERROR
+        "local-config.cmake not found. Copy local-config.cmake.example to local-config.cmake "
+        "(gitignored) and set TO1_GAME_INSTALLS to an existing folder for the built DLL.")
+endif()
+if(NOT TO1_GAME_INSTALLS)
+    message(FATAL_ERROR "local-config.cmake does not set TO1_GAME_INSTALLS -- it is required.")
+endif()
+set(TO1_INSTALLS "")
+foreach(raw IN LISTS TO1_GAME_INSTALLS)
+    file(TO_CMAKE_PATH "${raw}" dir)
+    string(REGEX REPLACE "/+$" "" dir "${dir}")
+    if(NOT IS_DIRECTORY "${dir}")
+        message(FATAL_ERROR "TO1_GAME_INSTALLS lists [${raw}], which is not an existing directory.")
+    endif()
+    list(APPEND TO1_INSTALLS "${dir}")
+endforeach()
+option(TO1_STRIP_ASI "Strip symbols from the built winmm.dll (llvm-strip, or strip)" ON)
+
+include(FetchContent)
+set(SAFETYHOOK_FETCH_ZYDIS ON)
+FetchContent_Declare(safetyhook
+    GIT_REPOSITORY https://github.com/cursey/safetyhook
+    GIT_TAG        629558c64009a7291ba6ed5cfb49187086a27a47)   # pinned: mid-hook ctx layout is relied on
+FetchContent_MakeAvailable(safetyhook)
+if(TARGET safetyhook)
+    target_compile_options(safetyhook PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/GR->)
+endif()
+
+get_filename_component(TO1_LLVM_BIN_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
+find_program(TO1_LLVM_STRIP
+    NAMES llvm-strip strip
+    HINTS "${TO1_LLVM_BIN_DIR}"
+    DOC "Symbol stripper for the built winmm.dll (llvm-strip preferred, strip accepted)")
+if(TO1_LLVM_STRIP)
+    get_filename_component(TO1_STRIP_NAME "${TO1_LLVM_STRIP}" NAME_WE)
+endif()
+if(TO1_STRIP_ASI AND NOT TO1_LLVM_STRIP)
+    message(WARNING
+        "Neither llvm-strip nor strip was found next to ${CMAKE_CXX_COMPILER} or on PATH -- "
+        "symbol stripping is DISABLED. "
+        "Fine for local development. Release builds SHOULD be stripped: install LLVM or set TO1_LLVM_STRIP.")
+    set(TO1_STRIP_ASI OFF)
+endif()
+
+if(NOT CMAKE_ASM_MASM_COMPILER)
+    get_filename_component(TO1_LLVM_BIN_DIR "${CMAKE_CXX_COMPILER}" DIRECTORY)
+    find_program(CMAKE_ASM_MASM_COMPILER NAMES llvm-ml64 llvm-ml ml64
+        HINTS "${TO1_LLVM_BIN_DIR}"
+        DOC "MASM-compatible assembler for src/loader/winmm_thunks.asm")
+    if(NOT CMAKE_ASM_MASM_COMPILER)
+        message(FATAL_ERROR
+            "No MASM assembler found: need llvm-ml64/llvm-ml (LLVM) or ml64 (vcvars) on PATH, "
+            "or set CMAKE_ASM_MASM_COMPILER.")
+    endif()
+endif()
+get_filename_component(TO1_MASM_NAME "${CMAKE_ASM_MASM_COMPILER}" NAME_WE)
+if(TO1_MASM_NAME STREQUAL "llvm-ml")
+    set(CMAKE_ASM_MASM_FLAGS_INIT "-m64")
+endif()
+enable_language(ASM_MASM)
+set(TO1_WINMM_ASM "${CMAKE_CURRENT_SOURCE_DIR}/src/loader/winmm_thunks.asm")
+set(TO1_WINMM_DEF "${CMAKE_CURRENT_SOURCE_DIR}/src/loader/winmm_exports.def")
+set(TO1_WINMM_INC "${CMAKE_CURRENT_SOURCE_DIR}/src/loader/winmm_names.inc")
+
+add_library(winmm-thunks OBJECT "${TO1_WINMM_ASM}")
+
+file(GLOB_RECURSE MOD_SOURCES CONFIGURE_DEPENDS src/*.cpp src/*.c)
+file(GLOB_RECURSE MOD_HEADERS CONFIGURE_DEPENDS src/*.hpp src/*.h)
+
+add_library(tlou-ii-mp SHARED ${MOD_SOURCES} ${MOD_HEADERS}
+    "${TO1_WINMM_DEF}" "${TO1_WINMM_INC}")
+set_source_files_properties("${TO1_WINMM_INC}" PROPERTIES HEADER_FILE_ONLY TRUE)
+
+
+target_include_directories(tlou-ii-mp PRIVATE
+    src
+    src/net/base src/net/protocol src/net/online src/net/match src/net/anim src/net/game)
+
+target_compile_definitions(tlou-ii-mp PRIVATE
+    _CRT_SECURE_NO_WARNINGS)
+
+target_compile_options(tlou-ii-mp PRIVATE
+    -fno-strict-aliasing
+    /GR-
+    -Wno-unused-private-field
+    -Wno-unused-variable
+    -Wno-ignored-qualifiers
+    -Wno-reorder-ctor
+    -Wno-microsoft-unqualified-friend)
+
+target_link_libraries(tlou-ii-mp PRIVATE safetyhook winmm-thunks)
+
+# version resource via llvm-rc directly (rc.exe through CMake's RC rule fails here with RC1107)
+find_program(TO1_LLVM_RC NAMES llvm-rc HINTS "${TO1_LLVM_BIN_DIR}")
+if(TO1_LLVM_RC)
+    set(TO1_VERSION_RC  "${CMAKE_CURRENT_SOURCE_DIR}/src/loader/version.rc")
+    set(TO1_VERSION_RES "${CMAKE_BINARY_DIR}/version.res")
+    add_custom_command(OUTPUT "${TO1_VERSION_RES}"
+        COMMAND "${TO1_LLVM_RC}" /no-preprocess /fo "${TO1_VERSION_RES}" "${TO1_VERSION_RC}"
+        DEPENDS "${TO1_VERSION_RC}"
+        COMMENT "llvm-rc: version.rc"
+        VERBATIM)
+    add_custom_target(pnr-version-res DEPENDS "${TO1_VERSION_RES}")
+    add_dependencies(tlou-ii-mp pnr-version-res)
+    target_link_options(tlou-ii-mp PRIVATE "${TO1_VERSION_RES}")
+    set_property(TARGET tlou-ii-mp APPEND PROPERTY LINK_DEPENDS "${TO1_VERSION_RES}")
+else()
+    message(WARNING "llvm-rc not found: winmm.dll is built without version info")
+endif()
+
+set_target_properties(tlou-ii-mp PROPERTIES
+    OUTPUT_NAME "winmm"
+    PREFIX ""
+    SUFFIX ".dll"
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+set(TO1_STAMP_DIR "${CMAKE_BINARY_DIR}/stamps/$<CONFIG>")
+
+set(TO1_POST_BUILD_STAMPS "")
+set(TO1_POST_BUILD_PREV "$<TARGET_FILE:tlou-ii-mp>")
+
+if(TO1_STRIP_ASI)
+    set(stamp "${TO1_STAMP_DIR}/strip.stamp")
+    add_custom_command(OUTPUT "${stamp}"
+        COMMAND "${TO1_LLVM_STRIP}" --strip-all "$<TARGET_FILE:tlou-ii-mp>"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${TO1_STAMP_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E touch "${stamp}"
+        DEPENDS "${TO1_POST_BUILD_PREV}"
+        COMMENT "${TO1_STRIP_NAME}: stripping winmm.dll"
+        VERBATIM)
+    list(APPEND TO1_POST_BUILD_STAMPS "${stamp}")
+    set(TO1_POST_BUILD_PREV "${stamp}")
+endif()
+
+set(n 0)
+foreach(dir IN LISTS TO1_INSTALLS)
+    set(stamp "${TO1_STAMP_DIR}/deploy${n}.stamp")
+    add_custom_command(OUTPUT "${stamp}"
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:tlou-ii-mp>" "${dir}/"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${TO1_STAMP_DIR}"
+        COMMAND ${CMAKE_COMMAND} -E touch "${stamp}"
+        DEPENDS "${TO1_POST_BUILD_PREV}"
+        COMMENT "deploy: winmm.dll -> ${dir}"
+        VERBATIM)
+    list(APPEND TO1_POST_BUILD_STAMPS "${stamp}")
+    set(TO1_POST_BUILD_PREV "${stamp}")
+    math(EXPR n "${n} + 1")
+endforeach()
+
+if(TO1_POST_BUILD_STAMPS)
+    add_custom_target(tlou-ii-mp-deploy ALL DEPENDS ${TO1_POST_BUILD_STAMPS})
+endif()

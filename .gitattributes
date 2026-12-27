@@ -1,0 +1,16 @@
+* text=auto
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+dist/*.txt text eol=crlf
+dist/*.ini text eol=crlf
+
+*.png binary
+*.ttf binary
+*.pak binary
+*.bin binary
+*.i64 binary
+*.psarc binary
+*.xvag binary
+*.TMP binary
+*.common binary
+psarc/speech1/** binary

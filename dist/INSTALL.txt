@@ -1,0 +1,114 @@
+Psychies No Return Co-op 1.0
+Based on Twelve Weeks by Kellie - https://github.com/kelliex3/Twelve-Weeks
+
+Online two-player co-op for the No Return mode of The Last of Us Part II Remastered (PC).
+A modified version (December 2026, by Psych) of TLOU2 Campaign Co-op by cheese123113, which is built on
+Twelve Weeks. Not made or endorsed by their authors. Unofficial fan project, not affiliated with or
+endorsed by Naughty Dog or Sony Interactive Entertainment.
+Free software under the GNU GPL v3, no warranty: LICENSE.txt, NOTICE.txt, NOTICE-PSYCHIES.txt.
+Source code: SOURCE.txt.
+
+YOU NEED
+- The Last of Us Part II Remastered on Steam, game version 1.6.0. Other versions: the mod stays off.
+- A processor with AVX2 (most since 2015). On others Steam starts a different game file, and the mod stays off.
+- Two players who are Steam friends, both with the same version of this mod.
+- For the INVITE row: the Steam overlay switched on (Steam > Settings > In-Game). Without it your friend can still
+  use Join Game in the friends list.
+- The mod's own texts are in English in every game language.
+
+INSTALL
+1. Close the game.
+2. Open the game folder: Steam > Library > right-click The Last of Us Part II > Manage > Browse local files.
+3. If a winmm.dll is already there, it belongs to another mod (for example TLOU2 Campaign Co-op,
+   Twelve Weeks or ndmodloader). Only one mod can use that file: rename it to winmm.dll.bak. The other mod is
+   off until you rename it back. TLOU2 Campaign Co-op also has a tlou2-coop.ini: rename that one to
+   tlou2-coop.ini.bak.
+4. Copy everything from this zip into that folder, so that winmm.dll lies next to tlou-ii.exe.
+5. Start the game from Steam. The main menu now has a MULTIPLAYER row under STORY.
+
+Update: close the game and copy the new files over the old ones (without step 3), on both PCs. Keep your own
+tlou2-coop.ini if you changed settings in it.
+
+PLAY
+- Select MULTIPLAYER on the main menu. That opens the lobby.
+- Host: select INVITE and choose your friend in Steam's window.
+- Friend: accept the invite in Steam, or use Join Game in the friends list.
+- The host selects START and a difficulty. Character select then opens on both PCs. BEGIN locks your character
+  in; CANCEL frees it again until your friend has locked in too. Then the run loads for both. After the run
+  both come back to the MULTIPLAYER page, still together.
+- F6, or leaving the MULTIPLAYER page, leaves the session and the lobby.
+- A killing hit puts you on the ground. There you can't move, but enemies leave you alone and go for your partner. Your
+  partner comes to you and holds the interact button (on a keyboard: E, also if you set another key) for 5 seconds
+  to help you up. If your time runs out or you are both down, you are dead. A deadly fall, drowning, running out of
+  time with the time limit card, or an enemy's deadly grab while you are on your feet kills at once. If either
+  player dies, the run ends for both.
+- In a MULTIPLAYER run the game keeps running when you switch to another window, also when you play alone. Open the
+  pause menu first.
+- No port forwarding and no IP addresses: it uses Steam's own networking.
+
+OPTIONS ON THE MULTIPLAYER PAGE (the host's choices count for both)
+- SHARED HIDEOUT: your partner joins your character's Hideout, even on the other faction.
+- CO-OP OPTIONS > SHARED LOOT: one set of items for both; what one player takes is gone for the other.
+- CO-OP OPTIONS > CO-OP DIFFICULTY: NORMAL is the standard No Return. HARDER and HARDEST raise the intensity
+  and bring more enemies, except in boss encounters. They also work alone, in runs started from MULTIPLAYER.
+- CO-OP OPTIONS > DOWNED: how long your partner has to help you up (20, 30, 45 or 60 seconds; shorter on
+  HARDER and HARDEST and after a revive in the same encounter), or OFF: then a killing hit kills. HARDEST
+  allows three downs per encounter.
+- CO-OP OPTIONS > MORE > CREDITS: who made this, and the licences.
+
+CHARACTERS AND SAVES
+- In a MULTIPLAYER run you can pick every No Return character, even ones you have not unlocked. The regular
+  No Return menu keeps its locks.
+- If you play a character you have not unlocked, all saving (also in the story), trophies and unlock
+  challenges are off until you restart the game. That run does not count. Restart before you play anything else,
+  or that progress is lost.
+- The host's No Return progress is saved. The joined player's is not, and it earns no trophies.
+- After you joined a friend's game, restart the game before you play on your own, also before the story. Until then
+  your own No Return runs are not saved, and if you go to the story first, some numbers of the shared run can end up
+  in your own statistics and trophies.
+- A backup of your saves is still a good idea, as with any mod.
+
+SETTINGS
+Open tlou2-coop.ini in Notepad. Every line is explained there. Changes count from the next game start.
+
+KNOWN LIMITS
+- This is the first public release. The newest parts (downed and revive, the shared encounter result, parts of the
+  enemy sync) were tested mostly outside the game and have had little or no play time with two players. Expect bugs,
+  and please send both logs.
+- Two players. Standard No Return runs only: no custom run, no custom difficulty, no daily run, not the story.
+- MULTIPLAYER always starts a new run. A run can't be continued together another day.
+- If your partner closes the game or leaves, your run goes on. They can join again; the shared result then lacks
+  what they did in that encounter before.
+- After a connection loss of a minute or more, the joined player can meet an enemy they cannot see.
+- Right next to a downed partner the interact button only helps them up; nothing else can be picked up there.
+- If one of you has a companion on the encounter card, that encounter has no chained infected. This is the
+  game's own rule; in co-op it counts for both of you.
+- It cannot run together with another mod that brings its own winmm.dll.
+- The MULTIPLAYER row takes the place of the PlayStation button (sign in, link account) on the main menu. To use that
+  button, take winmm.dll out of the game folder and start the game without the mod.
+
+SOMETHING IS WRONG
+- No MULTIPLAYER row: check the game version (1.6.0) and that winmm.dll lies next to tlou-ii.exe. An
+  antivirus program may have removed it. If both are right, open tlou2-coop.log next to tlou-ii.exe: a line with
+  FATAL says what stopped the mod.
+- "Both need the same version": install the same zip on both PCs.
+- Windows says winmm.dll is in use although the game is closed: wait a minute, or end crs-video.exe in the Task
+  Manager.
+- A bug: send tlou2-coop.log of BOTH players, and tell what you saw and when. The file is next to
+  tlou-ii.exe. A new one starts with each game start; the one before is kept as tlou2-coop.prev.log, so
+  copy it before you start the game twice.
+  Report it on the page where you downloaded the mod.
+
+PRIVACY
+The mod has no server, account, telemetry or updater. During a session it talks only to your partner's game,
+through Steam's own networking. Opening the MULTIPLAYER page creates a friends-only Steam lobby. Steam
+holds it with the mod's name, its version and whether a session is running, and your Steam friends can see and
+join it. As in any peer-to-peer game your partner sees your Steam profile, and when
+Steam picks a direct connection instead of a Valve relay, your IP address is visible to their PC
+("Never" under Steam > Settings > In-Game > Steam Networking prevents that).
+The log stays on your own disk until you send it to somebody. It holds no player or computer names, no Steam
+ids, no IP addresses and no folder paths, so you can post it in public. Its times are in UTC.
+
+UNINSTALL
+Delete winmm.dll, tlou2-coop.ini, tlou2-coop.log, tlou2-coop.prev.log and the folder Psychies-No-Return-Coop.
+Rename winmm.dll.bak and tlou2-coop.ini.bak back if you had them.

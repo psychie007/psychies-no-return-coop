@@ -1,0 +1,32 @@
+// Psychies No Return Co-op. Copyright (C) 2026 Psych. GPL-3.0, see LICENSE; attribution terms: NOTICE-PSYCHIES and NOTICE.
+// file identity shown in Properties > Details (an unsigned DLL with no version info looks anonymous to AV heuristics).
+// Built by llvm-rc from CMakeLists.txt (no #include: numeric constants). Bump with kPsyName and the number of kPsyBuild in src/coop/version.hpp.
+1 VERSIONINFO
+FILEVERSION     1,0,0,10
+PRODUCTVERSION  1,0,0,0
+FILEFLAGSMASK   0x3F
+FILEFLAGS       0x0
+FILEOS          0x40004
+FILETYPE        0x2
+FILESUBTYPE     0x0
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "CompanyName",      "Psych"
+            VALUE "Comments",         "Free software (GPL-3.0). Source: https://github.com/psychie007/psychies-no-return-coop"
+            VALUE "FileDescription",  "Psychies No Return Co-op (The Last of Us Part II mod, winmm proxy)"
+            VALUE "FileVersion",      "1.0.0.10"
+            VALUE "InternalName",     "pnr-winmm"
+            VALUE "LegalCopyright",   "Copyright (C) 2026 Psych, cheese123113, Kellie and the Twelve Weeks contributors. GPL-3.0, no warranty."
+            VALUE "OriginalFilename", "winmm.dll"
+            VALUE "ProductName",      "Psychies No Return Co-op"
+            VALUE "ProductVersion",   "1.0"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END
