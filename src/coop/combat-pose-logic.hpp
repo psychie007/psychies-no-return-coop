@@ -231,7 +231,7 @@ namespace coop {
     {
         if (hostSecs <= 15 || mySecs <= 15 || hostSecs > 3600) return -1;
         const int d = hostSecs - mySecs;
-        return (d >= 2 || d <= -2) ? hostSecs : -1;
+        return d >= 2 ? hostSecs - 1 : d <= -2 ? hostSecs + 1 : -1;   // one short: the full step overshot and swung back and forth
     }
 
     // HUNTED spawns. Each PC runs its own spawner (next = base delay + 1 s per enemy alive HERE), so one count that

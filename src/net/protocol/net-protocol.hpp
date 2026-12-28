@@ -11,7 +11,7 @@ using NetSid64 = uint64_t;
 #endif
 
 constexpr uint32_t kNetMagic = 0x4F523254;   // 'T2RO'
-constexpr uint16_t kProtocolVersion = 95;   // both players need the same number: raise it when a packet changes
+constexpr uint16_t kProtocolVersion = 98;   // both players need the same number: raise it when a packet changes
 constexpr int      kMaxAnimCmdDwords = 1280;
 constexpr int      kMaxNetPlayers = 8;   // co-op: 2 players + replay slots for streamed enemies (2..5) and melee (7)
 constexpr int      kNetNameLen = 24;           // player display name
@@ -133,7 +133,7 @@ struct PlayerNetState {
     uint8_t isJumping;
     uint8_t isFiring;
     uint8_t isReloading;
-    uint8_t inMelee;
+    uint8_t inMelee;     // 0 no, 1 attacker, 2 defender, 3 defender in a struggle the partner can end
     uint8_t inDebugFly;
     uint8_t inBackpack;
     uint8_t healthPct;   // CoopHealthByte(health, get-object-health-percentage) -- was isMnk (never read)
@@ -407,7 +407,8 @@ static_assert(sizeof(CoopScoreEvent) == 172, "CoopScoreEvent layout");
 // protocol 80. From the PC running the enemy's AI, on each change of bits (coop::kCoopStatus*): burning
 // (npc+0x2AE9 bit7) and stunned (npc-is-stunned?, with the hit controller's stun flags +0x890 and seconds left). seq grows
 // per sender; the newest wins (events are not ordered). With kCoopStatusRequest it comes from the other PC instead: its
-// copy caught fire or was stunned by its throw there, the owner does that to the real enemy.
+// copy caught fire or was stunned by its throw there, the owner does that to the real enemy; or he pulls it off the player it holds:
+// then stunFlags = the row of the game's own rescue + 1, above its 8 bits the number of the last pose he saw (0 = the short pull), and stunLeft = how long he still steps in (protocol 98).
 struct CoopEnemyStatusEvent {
     uint32_t encEpoch;
     NetSid64 npc;
@@ -896,6 +897,7 @@ struct CoopPosePayload {
 
 // The victim of the sender's execution / stealth grab: its finished pose and where it is, so the
 // receiver's copy of that enemy moves with the attacker instead of dropping dead at the start.
+// Protocol 98: a grab may carry downed::anim::kSaveWords words more behind q[count]: the rescue the partner can start (downed-anims.hpp).
 struct CoopVictimPosePayload {
     uint32_t encEpoch;
     NetSid64 npc;
@@ -1112,8 +1114,9 @@ inline bool CoopHazardOk(const CoopHazardEvent& e)
 // spawn-trap-mine owned by the planter's copy, so its blast is harmless there: SkipCoopBlast / ZeroCoopBlastDamage).
 // op 1 planted (planter -> all), op 2 the proxy's fuse started / it blew up (-> the planter only: its real mine goes off at
 // once), op 3 the real mine went off (planter -> all: the proxy goes off, or effects where none exists), op 4 the real mine
-// vanished without a blast (proxy removed). mineId = the planter's own number for the mine (op 2 names the receiver's).
-enum : uint8_t { kCoopTrapMinePlant = 1, kCoopTrapMineTrigger = 2, kCoopTrapMineBoom = 3, kCoopTrapMineGone = 4 };
+// vanished without a blast (proxy removed), op 5 somebody picked the proxy up (-> the planter only: its real mine goes).
+// mineId = the planter's own number for the mine (op 2 and 5 name the receiver's).
+enum : uint8_t { kCoopTrapMinePlant = 1, kCoopTrapMineTrigger = 2, kCoopTrapMineBoom = 3, kCoopTrapMineGone = 4, kCoopTrapMineTaken = 5 };
 struct CoopTrapMineEvent {
     uint32_t encEpoch;
     uint8_t  op;
@@ -1127,7 +1130,7 @@ struct CoopTrapMineEvent {
 static_assert(sizeof(CoopTrapMineEvent) == 52 && sizeof(CoopTrapMineEvent) <= 200, "CoopTrapMineEvent fits kMaxEventPayload");
 inline bool CoopTrapMineOk(const CoopTrapMineEvent& e)
 {
-    if (e.op < kCoopTrapMinePlant || e.op > kCoopTrapMineGone || !e.mineId || (e.op == kCoopTrapMinePlant && !e.bullet)) return false;
+    if (e.op < kCoopTrapMinePlant || e.op > kCoopTrapMineTaken || !e.mineId || (e.op == kCoopTrapMinePlant && !e.bullet)) return false;
     for (float v : e.pos) if (!std::isfinite(v) || std::fabs(v) > 1.0e5f) return false;
     float n = 0.0f;
     for (float v : e.rot) { if (!std::isfinite(v)) return false; n += v * v; }

@@ -817,9 +817,9 @@ namespace net::hooks {
     static uintptr_t __fastcall hk_EmitGrenade(uintptr_t thrower, const float* spawn, const float* target, uintptr_t targetObj,
         float a5, float a6, const float* vel, uint64_t alias, uint64_t a9, uint64_t item, uint64_t a11, uint64_t a12, float a13)
     {
-        // our copy of an enemy whose AI runs on the other PC throws no grenade of its own (death-bomb run-card
-        // modifier, held-grenade death drop): the owner's is replayed here. All callers take 0: exe+654E3F returns it, exe+488EA1
-        // and exe+48DCE7 ignore rax.
+        // our copy of an enemy whose AI runs on the other PC throws no grenade of its own (held-grenade death drop; not the
+        // bombs-on-death card, which has no thrower): the owner's is replayed here. All callers take 0: exe+654E3F returns it,
+        // exe+488EA1 and exe+48DCE7 ignore rax.
         if (coop::enemies::MuteCopyGrenade(thrower)) return 0;
         const uintptr_t proc = g_hkEmitGrenade.unsafe_fastcall<uintptr_t>(thrower, spawn, target, targetObj, a5, a6, vel, alias, a9, item, a11, a12, a13);
         if (proc) NoteThrowCapture(thrower, kProjKindGrenade, item, spawn, target, vel);
@@ -1047,10 +1047,14 @@ namespace net::hooks {
     // absolute health (enemysync TickDamage -> OnEvent keeps the lower), so whichever blast landed second took the damage again
     // (open #2). Bullet rule (hk_CoopBulletHit): impact and reaction stay, damage 0 -- the engine's own no-damage explosion
     // (Expl_3DCA30, flag +0x240 bit 0x40) writes AttackInfo +0x40 = 0 the same way.
-    static void ZeroCoopBlastDamage(uintptr_t ai)
+    // The bombs-on-death card's bomb has no thrower and lies on both PCs: here it hurts only what is ours.
+    static void ZeroCoopBlastDamage(uintptr_t ai, uintptr_t victim)
     {
         if (!ai || g_allowReplayDamage.load(std::memory_order_relaxed) || !net::session::IsConnected()) return;
-        if (BlastOrThrown(ai) && RemoteByPtr(AttackerFromAttackInfo(ai))) Wr<float>(ai + 0x40, 0.0f);
+        if (!BlastOrThrown(ai)) return;
+        const bool theirs = Rd<uint64_t>(ai + 0x20) == 0x51F309AB9D13A384ull
+            && (RemoteByPtr(victim) || coop::enemies::IsRemoteBuddyCopyPtr(victim) || coop::enemies::IsFollowerPtr(victim));
+        if (theirs || RemoteByPtr(AttackerFromAttackInfo(ai))) Wr<float>(ai + 0x40, 0.0f);
     }
 
     // the partner's fire on our player (flames its copy owns here: its flamethrower ground fire, its replayed molotov).
@@ -1070,7 +1074,7 @@ namespace net::hooks {
         if (SkipReplayedThrowAttack(ai, victim)) return 0;   // AttackDispatch exe+395360 is void (+ victim)
         if (SkipCoopBlast(ai, victim)) return 0;
         if (SkipPartnerFireOnUs(ai, victim)) return 0;
-        ZeroCoopBlastDamage(ai);
+        ZeroCoopBlastDamage(ai, victim);
         if (ai && victim && !g_allowReplayDamage.load(std::memory_order_relaxed)) {
             const uint32_t kind = Rd<uint32_t>(ai + 0x18);
             const uintptr_t local = NetPlayers::LocalPtr();

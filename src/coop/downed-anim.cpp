@@ -8,6 +8,8 @@
 #include "coop/downed.hpp"
 #include "coop/downed-anims.hpp"
 #include "coop/coop.hpp"
+#include "coop/enemysync.hpp"
+#include "coop/nrlook.hpp"
 #include "engine/script.hpp"
 #include "safe-mem.hpp"
 #include "log.hpp"
@@ -23,12 +25,13 @@ namespace coop::downed::anim {
         // The game's own player hit reaction uses it; it sits in the module of the default camera (camera.bin), so it is always loaded
         constexpr StringId64 kLyingCamera = 0x51385FFCB0EF84BDull;
 
-        // animate_'s params: #%alloc-array 'single-frame 16 n 1, entries {int key +0, value +8}: 28 blend-in, 10 apReference BoundFrame, 58 start phase
+        // animate_'s params: #%alloc-array 'single-frame 16 n 1, entries {int key +0, value +8}: 28 blend-in, 10 apReference BoundFrame, 58 start phase,
+        // 13 how the clip moves the player: 2 = swept through his collision, with gravity (exe+CB7660). Without it he went straight through walls and was pushed out on the wrong side
         uint64_t AnimParams(float blend, float phase, uint64_t bf)
         {
-            uint32_t keys[3] = { 28u, 0, 0 };
-            uint64_t vals[3] = {};
-            uint32_t n = 1;
+            uint32_t keys[4] = { 28u, 13u, 0, 0 };
+            uint64_t vals[4] = { 0, 2 };
+            uint32_t n = 2;
             std::memcpy(&vals[0], &blend, sizeof blend);
             if (bf) { keys[n] = 10u; vals[n] = bf; ++n; }
             if (phase > 0.0005f) { keys[n] = 58u; std::memcpy(&vals[n], &phase, sizeof phase); ++n; }
@@ -42,28 +45,42 @@ namespace coop::downed::anim {
             return arr;
         }
 
+        uint64_t FrameOf(const Ap& ap) { return MEMORY::ALLOC_BOUND_FRAME(Vector3(ap.x, ap.y, ap.z), Quaternion(0.0f, std::sin(ap.yaw * 0.5f), 0.0f, std::cos(ap.yaw * 0.5f))); }
+
         // The clip's root at time s in ap space on our own rig. get-animation-entry (exe+187B730: object, anim, ap bound frame, mirror #f, phase,
         // channel) answers a new BoundFrame = ap * inverse(the clip's apReference at that phase), or hands back the ap on a failure.
-        // BoundFrame (exe+133DB30): +0x10 parent pos, +0x20 parent quat, +0x30 local pos, +0x40 local quat; world = parent * local.
         bool EntryInAp(const Clip& c, float s, const Ap& ap, Ap& out)
         {
-            const uint64_t apBf = MEMORY::ALLOC_BOUND_FRAME(Vector3(ap.x, ap.y, ap.z), Quaternion(0.0f, std::sin(ap.yaw * 0.5f), 0.0f, std::cos(ap.yaw * 0.5f)));
+            const uint64_t apBf = FrameOf(ap);
             if (!apBf || apBf == ~0ull) return false;
             const uint64_t bf = DC::Call<"get-animation-entry">(kPlayer, c.sid, apBf, 0ull, Phase(c, s), SID("apReference"));
-            float f[16];
-            if (!bf || bf == ~0ull || bf == apBf || !SafeRW(bf + 0x10, f, sizeof f, false)) return false;
-            const Quaternion pq(f[4], f[5], f[6], f[7]), q = pq * Quaternion(f[12], f[13], f[14], f[15]);
-            const Vector3 pos = Vector3(f[0], f[1], f[2]) + pq.rotate(Vector3(f[8], f[9], f[10]));
-            const float n = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
-            out = FromWorld(ap, Ap{ pos.x, pos.y, pos.z, YawOf(q.x, q.y, q.z, q.w) });
+            Ap w{};
+            if (bf == apBf || !ReadFrame(bf, w)) return false;
+            out = FromWorld(ap, w);
             const float h = std::sqrt(out.x * out.x + out.z * out.z);
-            return n > 0.9f && n < 1.1f && h > 0.2f && h < 4.0f && std::fabs(out.y) < 1.0f && std::isfinite(out.yaw);   // NaN: false
+            return h > 0.2f && h < 5.0f && std::fabs(out.y) < 1.0f;   // NaN: false
         }
 
         // is the clip on OUR player: asked once per encounter (Reset clears), 0 unknown, 1 yes, -1 missing
-        const Clip* const kAll[] = { &kFallStand, &kFallCrouch, &kLying, &kGetUpProne, &kHelpers[0].clip, &kHelpers[1].clip };
+        const Clip* const kAll[] = { &kFallStand, &kFallCrouch, &kLying, &kGetUpProne, &kHelpers[0].clip, &kHelpers[1].clip, &kPull,
+            &kSaves[0].intro, &kSaves[0].main, &kSaves[1].intro, &kSaves[1].main, &kSaves[2].intro, &kSaves[2].main, &kSaves[3].intro, &kSaves[3].main,
+            &kSaves[4].intro, &kSaves[4].main, &kSaves[5].intro, &kSaves[5].main, &kSaves[6].intro, &kSaves[6].main, &kSaves[7].intro, &kSaves[7].main };
         constexpr int kNum = static_cast<int>(sizeof kAll / sizeof kAll[0]);
+        static_assert(kNum == 7 + 2 * kSaveNum);
         int8_t g_ok[kNum] = {};
+
+        // The clips of the game's own rescue: asked for once a second until they are here. Until then, and if they never come, the short pull.
+        struct SavePaks { bool here = false; int tries = 0; float next = 0.0f; };
+        SavePaks g_paks;
+        void LoadSaves(float dt)
+        {
+            if (g_paks.here || g_paks.tries >= 60 || (g_paks.next -= dt) > 0.0f) return;
+            g_paks.next = 1.0f;
+            ++g_paks.tries;
+            g_paks.here = true;
+            for (const char* pak : kSavePaks) if (!coop::nrlook::CheckOrQueueActor(pak)) g_paks.here = false;
+            if (g_paks.here || g_paks.tries == 60) TO1_LOG("[pull] the clips of the game's own rescue %s (asked %d times)\n", g_paks.here ? "are here" : "do not come: the short pull it is", g_paks.tries);
+        }
 
         bool Ok(const Clip& c)
         {
@@ -132,6 +149,7 @@ namespace coop::downed::anim {
             bool prone = false;             // the engine's own prone instead of our clip
             const Clip* clip = nullptr;     // ours on the body now: the fall, then kLying
             float fallLeft = 0.0f;
+            Vector3 stood{};                // where the fall began
             float at = kLieS;               // kLying's time
             float liveT = 0.0f;             // since he lies there alone
             float from = -1.0f;             // where helper 0's clip began when this hold did, < 0 = nobody holds us
@@ -143,7 +161,8 @@ namespace coop::downed::anim {
         StringId64 g_vicIgnore = 0;         // the reviver's copy our lying body ignores until we stand
 
         // getting up: input locked, no stance forced over the clip (that would replace it); cut at its end, then Rise
-        struct GetUp { const Clip* clip = nullptr; float left = 0.0f; bool low = false; };
+        // save: the clip is our part of the game's own rescue; wait: how long main still goes on without his PC's word that it runs
+        struct GetUp { const Clip* clip = nullptr; float left = 0.0f; bool low = false; const Save* save = nullptr; StringId64 foe = 0; float wait = kSaveLook; };
         GetUp g_rise;
 
         void EndRise(float blend)
@@ -164,10 +183,74 @@ namespace coop::downed::anim {
             return b && me.distance(LOCATOR::GET_TRANSFORM(b).Position) <= kKeepRange ? b : 0;
         }
 
+        // the row the partner's PC offers right now, 0 = none
+        uint32_t Offer(Ap& ap, bool& runs)
+        {
+            float a[4] = {};
+            const uint32_t row = coop::enemies::SaveOffer(a, runs);
+            ap = { a[0], a[1], a[2], a[3] };
+            return row;
+        }
+
+        // Our part of the game's own rescue begins: the intro from the moment that lies nearest to where we stand. 0 = it can't.
+        uint32_t BeginSave(StringId64 npc, float& left)
+        {
+            Ap ap{};
+            bool runs = false;
+            const uint32_t row = Offer(ap, runs);
+            if (!row || runs || !g_paks.here) return 0;
+            const Save& s = kSaves[row - 1];
+            if (!Ok(s.intro) || !Ok(s.main)) return 0;
+            Ap end{};                                                    // main carries us up to 3 m back: there must be floor, as the game asks before its own (1722C7738618290B)
+            if (!EntryInAp(s.main, s.main.secs - kSaveEnd, ap, end)) return 0;
+            end = ToWorld(ap, end);
+            const uint64_t spot = MEMORY::ALLOC_VECTOR(Vector3(end.x, end.y, end.z));
+            if (!spot || spot == ~0ull || !DC::BoolResult(DC::Call<"is-point-on-nav-mesh?">(spot, 0.3f, 1.0f, kPlayer))) return 0;
+            const Transform me = LOCATOR::GET_TRANSFORM(kPlayer);
+            float at = 0.0f, off = 1.0e9f, turn = 0.0f;
+            for (float x = 0.0f; x <= s.intro.secs - 0.2f; x += 0.05f) {
+                Ap p{};
+                if (!EntryInAp(s.intro, x, ap, p)) continue;
+                p = ToWorld(ap, p);
+                const float d = std::hypot(p.x - me.Position.x, p.z - me.Position.z);
+                if (d < off) { off = d; at = x; turn = YawGapDeg(p.yaw, YawOf(me.Rotation.x, me.Rotation.y, me.Rotation.z, me.Rotation.w)); }
+            }
+            left = s.intro.secs - kSaveLead - at;
+            const bool low = DC::Call<"player-is-crouched?">() == 1;
+            DC::Call<"holster-player-weapon-instantly">(0.0f, 0ull);
+            if (!Play(s.intro, (std::min)(0.3f, left), Phase(s.intro, at), FrameOf(ap))) return 0;
+            g_rise = { &s.intro, left, low, &s, npc };
+            g_vicIgnore = npc;
+            TO1_LOG("[pull] the game's own rescue %u: we step in from %.2f s, %.2f m / %.0f deg from us\n", row, at, off, turn);
+            return row;
+        }
+
+        // the intro, then our main clip in the moment in which his PC starts the other two halves
+        void StepSave(float dt)
+        {
+            const Save& s = *g_rise.save;
+            DC::Call<"player-ignore-object-collision">(g_rise.foe);      // each frame, as in StepMove
+            Ap ap{};
+            bool runs = false;
+            const uint32_t row = Offer(ap, runs);
+            const bool his = row && &kSaves[row - 1] == &s;
+            if (g_rise.clip == &s.intro) {
+                if (g_rise.left > 0.0f) return;
+                if (his && Play(s.main, kSaveLead, 0.0f, FrameOf(ap))) { g_rise.clip = &s.main; g_rise.left = s.main.secs - kSaveEnd; }
+                else TO1_LOG("[pull] the game's own rescue: he is not held any more\n");
+                return;
+            }
+            if (his && runs) g_rise.wait = 0.3f;                         // his word stops before our clip does only when the rescue broke off
+            else if ((g_rise.wait -= dt) <= 0.0f && g_rise.left > 0.0f) {
+                TO1_LOG("[pull] the game's own rescue does not run on his PC (any more): we stop\n");
+                g_rise.left = 0.0f;
+            }
+        }
+
         void StartFall()
         {
             const Clip& fall = DC::Call<"player-is-crouched?">() == 1 && Ok(kFallCrouch) ? kFallCrouch : kFallStand;
-            if (Ok(fall) && Play(fall, 0.15f, 0.0f, 0)) { g_dn.clip = &fall; g_dn.fallLeft = kFallS; }
+            if (Ok(fall) && Play(fall, 0.15f, 0.0f, 0)) { g_dn.clip = &fall; g_dn.fallLeft = kFallS; g_dn.stood = LOCATOR::GET_TRANSFORM(kPlayer).Position; }
             TO1_LOG("[downed-anim] down: %s\n", g_dn.clip ? fall.name : "no fall clip on our player");
         }
 
@@ -213,6 +296,7 @@ namespace coop::downed::anim {
             if (g_mv.t > h.cutS + 30.0f) { EndMove(true, "no hold end"); return; }   // never a stuck move (the lock below)
             // the clip shares the body with live input after the hold too; the lists of one frame add up (exe+158B950), so the hold's button stays live
             DC::Call<"joypad-disable-all-commands-except">(SID("camera"), SID("pause"));
+            DC::Call<"player-ignore-object-collision">(PartnerCopy());    // each frame: the sweep of a clip with an apReference ends by emptying it (exe+1D3B650)
             if (g_mv.t < g_mv.pullAt) {
                 if (g_mv.t < h.freezeS) return;
                 if (!g_mv.frozen) { Speed(h.clip, 0.0f); g_mv.frozen = true; g_mv.liveT = 0.0f; }
@@ -278,6 +362,7 @@ namespace coop::downed::anim {
         if (g_dn.prone) { KeepProne(dt); return; }
         if (g_dn.fallLeft > 0.0f && (g_dn.fallLeft -= dt) > 0.0f) return;
         if (g_dn.clip != &kLying) {
+            if (g_dn.clip) TO1_LOG("[downed-anim] he lies %.2f m from where he stood (nothing in the way: about 0.76)\n", LOCATOR::GET_TRANSFORM(kPlayer).Position.distance(g_dn.stood));
             if (Ok(kLying)) StartLying();
             else GoProne("no lying clip on our player");
             return;
@@ -333,6 +418,7 @@ namespace coop::downed::anim {
     void ReviveBegin()
     {
         EndMove(true, "a new hold");
+        if (g_rise.clip == &kPull || g_rise.save) { EndRise(0.1f); ClearVicIgnore(); }     // its end would force a stance over the hold
         if (!ENTITY::DOES_EXIST(kPlayer)) return;
         const Helper* h = nullptr;
         for (const Helper& x : kHelpers) if (Ok(x.clip)) { h = &x; break; }
@@ -352,7 +438,7 @@ namespace coop::downed::anim {
         if (!native) p = StartInAp(*h, m.t);
         if (walk) m.ap.yaw = his.yaw + SideTurn(std::atan2(dx, dz) - std::atan2(p.x, p.z) - his.yaw);
         const Ap start = ToWorld(m.ap, p);
-        const uint64_t bf = MEMORY::ALLOC_BOUND_FRAME(Vector3(m.ap.x, m.ap.y, m.ap.z), Quaternion(0.0f, std::sin(m.ap.yaw * 0.5f), 0.0f, std::cos(m.ap.yaw * 0.5f)));
+        const uint64_t bf = FrameOf(m.ap);
         g_mv = m;
         DC::Call<"holster-player-weapon-instantly">(0.0f, 0ull);
         DC::Call<"player-ignore-object-collision">(body);
@@ -375,9 +461,42 @@ namespace coop::downed::anim {
         g_mv.pullAt = g_mv.t;                                   // the pull runs on in Tick
     }
 
+    bool ReadFrame(uint64_t bf, Ap& out)
+    {
+        float f[16];
+        if (!bf || bf == ~0ull || !SafeRW(bf + 0x10, f, sizeof f, false)) return false;
+        const Quaternion pq(f[4], f[5], f[6], f[7]), q = pq * Quaternion(f[12], f[13], f[14], f[15]);
+        const Vector3 pos = Vector3(f[0], f[1], f[2]) + pq.rotate(Vector3(f[8], f[9], f[10]));
+        const float n = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
+        out = { pos.x, pos.y, pos.z, YawOf(q.x, q.y, q.z, q.w) };
+        return n > 0.9f && n < 1.1f && std::isfinite(out.x) && std::isfinite(out.y) && std::isfinite(out.z) && std::isfinite(out.yaw);
+    }
+
+    bool SavesHere() { return g_paks.here; }
+    bool Busy() { return g_rise.clip != nullptr; }
+
+    uint32_t Pull(StringId64 npc, bool save, float& left)
+    {
+        if (g_mv.on || g_rise.clip || !Settled()) return 0;
+        if (save) if (const uint32_t row = BeginSave(npc, left)) return row;
+        if (!Ok(kPull)) return 0;                                           // without the clip the enemy lets go all the same
+        const Vector3 me = LOCATOR::GET_TRANSFORM(kPlayer).Position, e = LOCATOR::GET_TRANSFORM(npc).Position;
+        const float dx = e.x - me.x, dz = e.z - me.z;
+        Ap ref{};
+        const float at = PullStart(std::sqrt(dx * dx + dz * dz), ref);
+        const Ap ap = ToWorld({ me.x, me.y, me.z, std::atan2(dx, dz) }, ref);
+        const uint64_t bf = FrameOf(ap);
+        const bool low = DC::Call<"player-is-crouched?">() == 1;
+        DC::Call<"holster-player-weapon-instantly">(0.0f, 0ull);
+        if (Play(kPull, 0.15f, Phase(kPull, at), bf)) g_rise = { &kPull, kPullCut - at, low };     // Tick locks the input, ends the clip and gives the stance back
+        return 0;
+    }
+
     void Tick(float dt)
     {
-        if ((g_mv.on || g_rise.clip) && InEnemyMove()) {        // a grab or strike during the pull or the rise: the same rule as on the ground
+        LoadSaves(dt);
+        const bool ownMelee = (g_rise.clip == &kPull || g_rise.save) && DC::Call<"character-in-melee-attack?">(kPlayer) == 1;    // the same button can start a grab of our own
+        if (((g_mv.on || g_rise.clip) && InEnemyMove()) || ownMelee) {      // a grab or strike during the pull or the rise: the same rule as on the ground
             EndMove(true, "an enemy's move has us");
             EndRise(0.1f);
             ClearVicIgnore();
@@ -387,7 +506,9 @@ namespace coop::downed::anim {
         g_dn.ticked = false;
         StepMove(dt);
         if (g_rise.left <= 0.0f) return;
-        if ((g_rise.left -= dt) > 0.0f) { DC::Call<"joypad-disable-all-commands-except">(SID("camera"), SID("pause")); return; }
+        g_rise.left -= dt;
+        if (g_rise.save) StepSave(dt);
+        if (g_rise.left > 0.0f) { DC::Call<"joypad-disable-all-commands-except">(SID("camera"), SID("pause")); return; }
         const bool low = g_rise.low;
         EndRise(0.35f);
         ClearVicIgnore();
@@ -403,5 +524,6 @@ namespace coop::downed::anim {
         if (g_dn.prone && ENTITY::DOES_EXIST(kPlayer)) Rise(false, true);
         g_dn = Down{};
         std::memset(g_ok, 0, sizeof g_ok);
+        g_paks = {};
     }
 }

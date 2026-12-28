@@ -74,6 +74,7 @@ namespace coop::downed::ui {
         }
         return held;
     }
+    bool PullPressed() { return ReviveHeld() || DC::JOYPAD_COMMAND_ACTIVE(SID("interact")); }
 
     const char* TagLine(bool self)
     {

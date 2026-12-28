@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
+#include <limits>
 
 #include "coop/downed-rules.hpp"
 
@@ -61,6 +63,28 @@ static void KillMoves()
     CHECK(KillMove(2) && KillMove(0x10) && !KillMove(0));
     constexpr uint64_t kStrikeA = 0x00010000C0002100ull, kStrikeB = 0x0001020040002100ull;           // plain enemy strikes, from the logs of B4.68
     CHECK(!KillMove(kStrikeA) && !KillMove(kStrikeB) && KillMove(kStrikeA | 2) && KillMove(kStrikeB | 0x10));
+}
+
+static void PullHimOff()
+{
+    CHECK(Struggle(2) && Struggle(0x0001020010202162ull));                                           // 5338DE5A78A316A6, the runner's grab
+    CHECK(!Struggle(0) && !Struggle(0x10) && !Struggle(0x12) && !Struggle(0x08000002) && !Struggle(0x18202162));
+    constexpr float kPi = 3.1415927f, kNan = std::numeric_limits<float>::quiet_NaN();
+    for (float turn = -3.0f; turn < 3.2f; turn += 0.5f) {                                             // the enemy at 0 looks along `turn`, we stand 1 m behind him
+        const float s = std::sin(turn), c = std::cos(turn);
+        CHECK(CanPull(-s, 0.0f, -c, turn, turn) && CanPull(-s, 0.0f, -c, turn, turn + 0.7f) && CanPull(-s, 0.9f, -c, turn, turn - 0.7f));
+        CHECK(!CanPull(s, 0.0f, c, turn, turn + kPi));                                               // in front of him
+        CHECK(!CanPull(-s, 0.0f, -c, turn, turn + kPi) && !CanPull(-s, 0.0f, -c, turn, turn + 0.9f)); // not looking at him
+        CHECK(!CanPull(-2.1f * s, 0.0f, -2.1f * c, turn, turn) && CanPull(-1.9f * s, 0.0f, -1.9f * c, turn, turn));
+        CHECK(!CanPull(-s, 1.1f, -c, turn, turn) && !CanPull(-s, -1.1f, -c, turn, turn));
+        CHECK(CanSave(-1.5f * s, -1.5f * c, turn) && !CanSave(-1.7f * s, -1.7f * c, turn) && !CanSave(s, c, turn));
+        for (const float side : { -1.0f, 1.0f }) {                                                    // 50 and 60 degrees off straight behind
+            CHECK(CanSave(-std::sin(turn + side * 0.87f), -std::cos(turn + side * 0.87f), turn) && !CanSave(-std::sin(turn + side * 1.05f), -std::cos(turn + side * 1.05f), turn));
+        }
+    }
+    CHECK(!CanSave(kNan, -1.0f, 0.0f) && !CanSave(0.0f, -1.0f, kNan));
+    CHECK(!CanPull(kNan, 0.0f, -1.0f, 0.0f, 0.0f) && !CanPull(0.0f, kNan, -1.0f, 0.0f, 0.0f) && !CanPull(0.0f, 0.0f, -1.0f, kNan, 0.0f) && !CanPull(0.0f, 0.0f, -1.0f, 0.0f, kNan));
+    CHECK(kPullHard < kPullStunTry && kPullStunTry < kPullBlock && kPullBlock < kPullStun);
 }
 
 static void HealthHook()
@@ -395,6 +419,7 @@ int main()
 {
     RUN(HostSetting);
     RUN(KillMoves);
+    RUN(PullHimOff);
     RUN(HealthHook);
     RUN(WhoGoesDown);
     RUN(GoingDown);

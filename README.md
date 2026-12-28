@@ -14,7 +14,11 @@ Unofficial fan project, not affiliated with or endorsed by Naughty Dog or Sony I
 of Us" is a trademark of its owner. You need your own copy of the game on Steam. No game files are included.
 
 Most of the code was written with AI coding tools, directed by Psych, who play-tested earlier builds with a friend. The
-newest parts have had little or no play time with two players.
+newest parts have had only one session with two players so far.
+
+> The source here is **build 13**. The download on the releases page is still **build 10**: it does not have the grab
+> rescue or the newest fixes yet. Two people have not played build 13 together so far. What is new:
+> [CHANGELOG.md](CHANGELOG.md).
 
 ## What you get
 
@@ -22,12 +26,13 @@ newest parts have had little or no play time with two players.
 - The same run on both PCs: you pick the encounter cards together, and waves, timers and supply drops match.
 - Shared enemies: they see, hear and attack both of you, and hits, kills and executions show on both screens.
 - Downed and revive: a killing hit puts you on the ground, and your partner can help you up.
+- An enemy has grabbed your partner? Pull it off them from behind.
 - A lobby in the main menu with Steam invites. No port forwarding.
 - Options: Shared Hideout, Shared Loot, Co-op Difficulty (Normal, Harder, Hardest) and Downed (off, 20 to 60 seconds).
 
 ## Install
 
-Download the player zip ([`Psychies-No-Return-Coop-1.0.zip`](https://github.com/psychie007/psychies-no-return-coop/releases/latest)),
+Download the player zip ([`Psychies-No-Return-Coop-1.0.zip`](https://github.com/psychie007/tlou2-no-return-coop/releases/latest)),
 not the source. Both players need the same version.
 
 1. Close the game. Open the game folder: Steam > Library > right-click The Last of Us Part II > Manage > Browse
@@ -45,7 +50,7 @@ text that is in the zip.
 
 ## Bugs
 
-Open an [issue](https://github.com/psychie007/psychies-no-return-coop/issues) with `tlou2-coop.log` of **both**
+Open an [issue](https://github.com/psychie007/tlou2-no-return-coop/issues) with `tlou2-coop.log` of **both**
 players. The file is next to `tlou-ii.exe`; the one of the session before is `tlou2-coop.prev.log`.
 
 ## Privacy
@@ -118,5 +123,5 @@ section 7 of that licence apply: [NOTICE](NOTICE) for the parts from Twelve Week
 work as modified, and show these two lines in your README (or main description page), on your release / download page and
 in your credits screen:
 
-    Based on Psychies No Return Co-op by Psych - https://github.com/psychie007/psychies-no-return-coop
+    Based on Psychies No Return Co-op by Psych - https://github.com/psychie007/tlou2-no-return-coop
     Based on Twelve Weeks by Kellie - https://github.com/kelliex3/Twelve-Weeks

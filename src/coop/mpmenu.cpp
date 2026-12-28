@@ -1225,7 +1225,7 @@ namespace coop::mpmenu {
                 { "No warranty. You may share and change it", 9, false, false },
                 { "under the GNU GPL v3: gnu.org/licenses/gpl-3.0", 10, false, false },
                 { "https://github.com/psychie007/", 11, false, false },
-                { "psychies-no-return-coop", 12, false, false },
+                { "tlou2-no-return-coop", 12, false, false },
                 { "Unofficial fan project. Not", 13, false, true }, { "affiliated with Naughty Dog / SIE.", 14, false, true } };
             const uint8_t lobbyRules[] = { 55, 24, 24 };      // under the header, between the seats, above the status
             const uint8_t creditRules[] = { 55, 0, 24, 0, 0, 24, 0, 24 };   // rule under the cheese123113 rows

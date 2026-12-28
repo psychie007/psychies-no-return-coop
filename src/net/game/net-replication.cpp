@@ -92,8 +92,8 @@ namespace net::replication {
         out.inBackpack = PLAYER::IS_IN_STATE(SID("Inventory")) ? 1 : 0;
         out.isFiring = DC::Call<"player-is-firing?">() == 1 ? 1 : 0;
         out.isReloading = DC::Call<"player-is-reloading?">() == 1 ? 1 : 0;
-        out.inMelee = DC::Call<"character-in-melee-attack?">(SID("player")) == 1 ?
-            (DC::Call<"character-in-melee-attack-as-defender?">(SID("player")) == 1 ? 2 : 1) : 0;   // 2 = we are the defender (grab / bite); readers test != 0
+        out.inMelee = DC::Call<"character-in-melee-attack?">(SID("player")) != 1 ? 0 : DC::Call<"character-in-melee-attack-as-defender?">(SID("player")) != 1 ? 1
+            : !down && coop::downed::Struggle(coop::downed::EnemyMoveFlags()) ? 3 : 2;
         out.flashlightOn = DC::Call<"player-flashlight-on?">() == 1 ? 1 : 0;   // exe+AAD660 (VM native)
 
         uintptr_t local = NetPlayers::LocalPtr();

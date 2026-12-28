@@ -191,7 +191,8 @@ namespace coop::world {
                     float pos[3];
                     if (FramePos(desc + 0x30, pos)) QueueHazard(kCoopHazardFx, 0, Rd<uint64_t>(desc), pos);
                 }
-                else if (!ownRef && ret >= 0x1190000 && ret < 0x11D0000) {   // an ownerless projectile's blast (rain modifiers)
+                else if (!ownRef && ret >= 0x1190000 && ret < 0x11D0000    // an ownerless projectile's blast (rain modifiers)
+                    && Rd<uint64_t>(desc) != 0xC4A1FFFB4A0815A8ull) {       // not the bombs-on-death card's: the partner's game throws its own
                     float pos[3];
                     if (FramePos(desc + 0x30, pos)) QueueHazard(kCoopHazardFx, 0, Rd<uint64_t>(desc), pos);
                 }
@@ -712,6 +713,11 @@ namespace coop::world {
                     ++it; continue;
                 }
                 const uintptr_t p = MineProc(it->h);
+                if (!p && armed && g_proxyLive.load(std::memory_order_relaxed) && !it->trigSent
+                    && LOCATOR::GET_TRANSFORM(SID("player")).Position.distance(Vector3(it->pos[0], it->pos[1], it->pos[2])) <= 4.0f) {   // no blast and we stand at it: picked up
+                    SendMine(kCoopTrapMineTaken, it->id, 0, 0, it->pos, nullptr, it->slot);
+                    if (g_mineLogs < 400) TO1_LOG("[trapmine] partner's mine %u: picked up here -> the real one goes too #%d\n", it->id, ++g_mineLogs);
+                }
                 if (!p || !g_proxyLive.load(std::memory_order_relaxed)) {   // gone, or no copy any more: its blast would be real
                     if (p) KillMine(it->h);
                     MinePid(g_mineProxyPid, it->h.pid, 0);
@@ -1481,6 +1487,17 @@ namespace coop::world {
                 if (m.id != e.mineId) continue;
                 const bool set = SetOffMine(MineProc(m.h));
                 if (g_mineLogs < 400) TO1_LOG("[trapmine] our mine %u: partner's proxy went off -> %s #%d\n", m.id, set ? "set off here (real blast)" : "already going off", ++g_mineLogs);
+                break;
+            }
+            return;
+        }
+        if (e.op == kCoopTrapMineTaken) {                         // our own mine, picked up on the partner's proxy
+            for (auto it = g_ownMines.begin(); it != g_ownMines.end(); ++it) {
+                if (it->id != e.mineId) continue;
+                KillMine(it->h);
+                if (g_mineLogs < 400) TO1_LOG("[trapmine] our mine %u: the partner picked it up #%d\n", it->id, ++g_mineLogs);
+                MinePid(g_mineOwnPid, it->h.pid, 0);
+                g_ownMines.erase(it);
                 break;
             }
             return;

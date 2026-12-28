@@ -22,11 +22,26 @@ static bool Near(float a, float b, float e = 1e-4f) { return std::fabs(a - b) <=
 
 static void SidsMatchNames()   // the SIDs come from the retail index: a typo in a name breaks the match
 {
-    const Clip* all[] = { &kFallStand, &kFallCrouch, &kLying, &kGetUpProne, &kHelpers[0].clip, &kHelpers[1].clip };
+    const Clip* all[] = { &kFallStand, &kFallCrouch, &kLying, &kGetUpProne, &kHelpers[0].clip, &kHelpers[1].clip, &kPull };
     for (const Clip* c : all) {
         CHECK(SID(c->name) == c->sid);
         CHECK(c->secs > 0.2f && c->secs < 30.0f);
     }
+}
+
+static void SaveRows()   // the game's own rescue: its table and the wait on the held player's PC
+{
+    for (int i = 0; i < kSaveNum; ++i) {
+        const Save& s = kSaves[i];
+        for (const Clip* c : { &s.intro, &s.main, &s.held, &s.enemy }) { CHECK(SID(c->name) == c->sid); CHECK(c->secs > 0.2f && c->secs < 5.0f); }
+        CHECK(SaveRow(s.loop) == i && s.foe && s.victim && s.foe != s.victim);
+        CHECK(s.foeS > 1.0f && s.foeS < s.enemy.secs - 0.05f);      // ended before the pair's last frame: there it strikes his copy
+        CHECK(s.intro.secs - 0.2f > 0.0f && s.intro.secs + kSaveSpare + 1.0f < s.loseS && s.main.secs > kSaveEnd + kSaveLook);
+        CHECK(Near(SaveWait(s, s.intro.secs, 0), s.intro.secs) && Near(SaveWait(s, 9.0f, 0), s.intro.secs) && Near(SaveWait(s, 0.3f, 100), 0.25f));
+        CHECK(SaveWait(s, 0.1f, 400) == 0.0f && SaveWait(s, -3.0f, 0) == 0.0f && SaveWait(s, std::numeric_limits<float>::quiet_NaN(), 50) == 0.0f && Near(SaveWait(s, 0.3f, -5), 0.3f));
+    }
+    CHECK(kSaveNum == 8 && SaveRow(0) == -1 && SaveRow(kSaves[0].foe) == -1 && kSaveNum < 0x100);
+    CHECK(kSaveLead > 0.0f && kSaveLead < 0.2f);
 }
 
 static void ClipOkRule()
@@ -142,6 +157,25 @@ static void StartPose()   // the reviver's start pose (ap space <-> world, the d
         }
 }
 
+static void PullStartRule()   // the hands reach the enemy, the body never goes nearer than kPullReach, from every distance the prompt allows
+{
+    Ap near8{}, ref{};
+    CHECK(Near(PullStart(0.0f, near8), 0.8f) && Near(near8.z, -0.85f) && PullStart(9.0f, ref) == 0.0f && Near(ref.z, 0.38f));
+    float last = 1.0f;
+    for (float d = 0.0f; d <= coop::downed::kPullRange; d += 0.05f)
+        for (float way : { -2.5f, 0.0f, 1.3f }) {
+            const float at = PullStart(d, ref);
+            CHECK(at >= 0.0f && at <= 0.8f && at <= last + 1e-4f);
+            last = at;
+            const Ap ap = ToWorld(Ap{ 4.0f, 1.0f, -2.0f, way }, ref);          // as Pull() lays it: we stand at (4, -2) and look at the enemy
+            const float yaw = ap.yaw - near8.yaw, s = std::sin(yaw), c = std::cos(yaw);
+            const float x = ap.x - (near8.x * c + near8.z * s) - 4.0f, z = ap.z - (near8.z * c - near8.x * s) + 2.0f;   // his root at 0.8 s
+            CHECK(Near(x * std::sin(way) + z * std::cos(way), std::clamp(d - kPullReach, 0.0f, 1.23f), 1e-3f));
+            CHECK(std::fabs(x * std::cos(way) - z * std::sin(way)) < 0.14f);   // ... and hardly sideways
+        }
+    CHECK(kPullCut > 0.8f && kPullCut < kPull.secs && coop::downed::kPullAgain >= kPullCut);
+}
+
 static void SideTurnRule()   // the helper ends at one of his sides, never on his head or legs
 {
     const float pi = 3.1415927f, most = 0.61f;
@@ -227,6 +261,7 @@ static void LivingHolds()
 int main()
 {
     RUN(SidsMatchNames);
+    RUN(SaveRows);
     RUN(ClipOkRule);
     RUN(Down);
     RUN(HoldOnOneClock);
@@ -234,6 +269,7 @@ int main()
     RUN(WalkIn);
     RUN(Yaw);
     RUN(StartPose);
+    RUN(PullStartRule);
     RUN(SideTurnRule);
     RUN(FaceApRule);
     RUN(HoldRule);

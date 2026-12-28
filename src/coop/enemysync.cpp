@@ -21,6 +21,8 @@
 #include "log.hpp"
 #include "engine/structs.hpp"
 #include "coop/coop.hpp"
+#include "coop/downed.hpp"
+#include "coop/downed-anims.hpp"
 #include "net-hooks.hpp"
 #include "anim.hpp"
 #include <bit>
@@ -152,6 +154,7 @@ namespace coop::enemies {
         StringId64 g_rvDying = 0;        // killed copy still holding the partner's last streamed pose
         uint64_t   g_rvDyingMs = 0;      // GetTickCount64() of that kill
         StringId64 g_localGrabNpc = 0;   // local player's currently grabbed enemy (follower & combat-pose yielded)
+        float g_weIgnoredTill = -1.0f, g_copyIgnoredTill = -1.0f;   // g_clock: NPCs ignore our downed player / the partner's copy till then (TickDownedIgnore)
         bool g_meleeOnTheirs = false;    // host: our player fights an enemy the partner's PC runs (TickAggroSplit takes it back at once)
         std::unordered_map<StringId64, float> g_rvDeadAt;   // enemies the partner is executing / killing -> g_clock of their last death-pose packet
 
@@ -240,6 +243,21 @@ namespace coop::enemies {
             }
         }
 
+        // off: the enemy has been told to let go, at = when. Before that the partner steps in for the game's own rescue `save`, which starts at `at`.
+        // him: the partner's copy, while it and the enemy are in that rescue's move together.
+        struct Pulled { StringId64 npc = 0; float at = 0.0f; const downed::anim::Save* save = nullptr; StringId64 him = 0; bool off = false, seen = false, hard = false, stunned = false, told = false; };
+        Pulled g_pulled;                                      // the enemy the partner has pulled off us
+        void EndPulled()
+        {
+            const Pulled p = std::exchange(g_pulled, {});
+            const bool lives = p.off && ENTITY::DOES_EXIST(p.npc) && !IsDead(p.npc);
+            if (p.him && ENTITY::DOES_EXIST(p.him) && !IsDead(p.him)) {        // both: at its end the copy alone would still start another attack
+                if (lives && DC::Call<"characters-in-melee?">(p.npc, p.him, 0ull) == 1) DC::Call<"npc-abort-melee-action">(p.npc);
+                DC::Call<"npc-abort-melee-action">(p.him);
+            }
+            if (lives && !g_meleeDisabledNpcs.count(p.npc)) DC::Call<"npc-enable-melee">(p.npc);
+        }
+
         void ClearAllMeleeBlocks()
         {
             for (StringId64 npc : g_meleeDisabledNpcs)
@@ -274,7 +292,9 @@ namespace coop::enemies {
             MuteDeathGrenade(npc);                         // before npc-die, whose 'npc-died runs the death-bomb modifier
             // if our local player is mid-melee / mid-grab on this enemy right as the partner's
             // kill lands, abort the local paired melee FIRST so camera/look controls never lock up.
-            if (coop::ShouldAbortLocalMeleeOnEnemyDeath(
+            // In the game's own rescue our player is no part of its move: he plays on, and TickPulled ends the rest.
+            if (g_pulled.him && npc == g_pulled.npc) DC::Call<"npc-abort-melee-action">(npc);
+            else if (coop::ShouldAbortLocalMeleeOnEnemyDeath(
                     DC::Call<"npc-in-melee-with-player?">(npc) == 1,
                     g_localGrabNpc == npc,
                     MELEE::GET_CURRENT_MELEE_ACTION(SID("player")) != 0)) {
@@ -402,7 +422,7 @@ namespace coop::enemies {
             // an enemy whose melee action pairs it with OUR player (a grab / mash struggle, exe+63E390) gets
             // no injected Attack and no flinch: the Attack is credited to our player, the grab's own victim (no native
             // case; the host crashed right after one at the Rat King). Health only.
-            const bool paired = DC::Call<"npc-in-melee-with-player?">(npc) == 1;
+            const bool paired = DC::Call<"npc-in-melee-with-player?">(npc) == 1 || (g_pulled.him && npc == g_pulled.npc);   // or the partner's copy, in the game's own rescue
             if (!attacker) attacker = player;              // no puppet: the hit comes from us
             if (!paired && !MeleeOnlyBrute(npc) && target && attacker && player && std::isfinite(local) && local > 1.0f) {
                 uint64_t weapon = net::engine::GetPlayerWeaponId(player);
@@ -539,12 +559,11 @@ namespace coop::enemies {
         std::atomic<uint32_t> g_throwReplayPid[kThrowReplayPids];
         std::atomic<uint64_t> g_throwReplayUntil[kThrowReplayPids];
         std::atomic<uint32_t> g_throwReplayNext{ 0 };
-        // the run-card modifier "enemies drop bombs on death" (ss-modifier-drop-bomb-on-death: 'npc-died and the
-        // lethal-damage event -> throw-grenade from the dead npc, exe+654E3A -> EmitProjectileGrenade) and the held-grenade
-        // death drop (exe+488E9C) run on BOTH PCs, and since the AI owner's grenade is also replayed on the copy -> two
+        // the held-grenade death drop (exe+488E9C) runs on BOTH PCs, and since the AI owner's grenade is also replayed on the copy -> two
         // bombs, the copy's with real damage. Copies of enemies whose AI runs on the other PC are listed here (stamped at 4 Hz
-        // while they are followers, and at a partner kill) and emit no grenade of their own for 30 s after the last stamp
-        // (the modifier waits out a finisher before it throws). Game thread writes, any thread reads.
+        // while they are followers, and at a partner kill) and emit no grenade of their own for 30 s after the last stamp.
+        // Not the card "enemies drop bombs on death": its bombs have no thrower (exe+650FF0), each PC keeps its own
+        // (worldsync hk_ExplosionSpawn, net-hooks ZeroCoopBlastDamage). Game thread writes, any thread reads.
         constexpr int kMuteGrenadePids = 64;
         constexpr uint64_t kMuteGrenadeMs = 30000;
         std::atomic<uint32_t> g_muteGrenadePid[kMuteGrenadePids];
@@ -1469,8 +1488,8 @@ namespace coop::enemies {
                             TO1_LOG("[enemies] %016llX was %.1f m off: moved to its place at once (%d so far)\n", static_cast<unsigned long long>(npc), off, s_combatSnapLogs);
                     }
                     // on its place. What it was off when this source of places began (its AI ran here until now, or it walked there on its own) goes
-                    // along with it and fades in 0.4 s, 12 m/s at most. Going straight there at 12 m/s pulled a running enemy 0.2 m (ping 20 ms) to
-                    // 0.7 m (100 ms) backwards in a few frames at every hand-over; 0.4 s = always slower than a run of 4 m/s up to 1 m.
+                    // along with it and fades in 0.4 to 1 s, 12 m/s at most. Going straight there at 12 m/s pulled a running enemy 0.2 m (ping 20 ms) to
+                    // 0.7 m (100 ms) backwards in a few frames at every hand-over; 0.4 s for 0.7 m still nearly stopped a run of 3 to 4 m/s.
                     // A place that leaps (2x its speed / 12 m/s: packets after a pause) is a new start too, after one step of that size.
                     else {
                         const float step = (std::max)(f.hostSpeed * 2.0f, 12.0f) * (dt > 0.0f ? dt : 1.0f / 60.0f);
@@ -1480,7 +1499,7 @@ namespace coop::enemies {
                         if (leapt || f.placedBy != placedBy) {
                             for (int i = 0; i < 3; ++i) f.gap[i] = cur[i] - goal[i];
                             f.gapAt = g_clock;
-                            f.gapSecs = (std::max)(0.4f, off / 8.0f);
+                            f.gapSecs = (std::max)(std::clamp(off * 1.2f, 0.4f, 1.0f), off / 8.0f);
                         }
                         memcpy(f.place, goal, sizeof goal);
                         const float u = (std::min)((g_clock - f.gapAt) / f.gapSecs, 1.0f), left = 1.0f - u * u * (3.0f - 2.0f * u);
@@ -1686,13 +1705,11 @@ namespace coop::enemies {
         // tests this countdown before it can enter spawn. Renew a short hold
         // only while Reconcile has a current host. On loss it expires natively.
         constexpr StringId64 kArcadeRf = 0x2B02AB2295C705BBull;
-        constexpr StringId64 kArcadeBoss = 0x2D765D412074FADEull;
         constexpr StringId64 kArcadeTimer = 0x6886ABEE02A330A7ull;
         constexpr StringId64 kArcadeWait = 0x9DA02CD2B242C6F0ull;
         void TickArcadeClient()
         {
-            if (!g_alive.enemies.count(kArcadeBoss)) return;
-            static float next = 0.0f;
+            static float next = 0.0f;   // also after the boss died: his script still waited at wave 0 here and made its own four
             if (next > g_clock && next - g_clock <= 0.2f) return;
             next = g_clock + 0.2f;
             const bool fresh = coop::HostRosterFresh(g_encEpoch, g_alive.have, g_clock, g_alive.at);
@@ -2197,7 +2214,7 @@ namespace coop::enemies {
             if (tgt < 0) return;
             DC::Call<"set-int32">(kHuSecs, tgt, kHuMgr);
             if (++g_huFixLogs <= 20 || g_huFixLogs % 50 == 0)
-                TO1_LOG("[hunted] client: host has %d s left, ours %d -> set to the host's (encounter %u, #%d)\n", g_huRx.secsLeft, mine.secsLeft, g_encEpoch, g_huFixLogs);
+                TO1_LOG("[hunted] client: host has %d s left, ours %d -> set to %d (encounter %u, #%d)\n", g_huRx.secsLeft, mine.secsLeft, tgt, g_encEpoch, g_huFixLogs);
         }
 
         // card modifier "slow time on headshot" (ss-modifier-slow-time-headshot). Only the shooter's game slowed (its
@@ -3325,8 +3342,63 @@ namespace coop::enemies {
             }
         }
 
+        // Log only: how long an enemy stands on OUR screen in the 2.5 s after it changed sides, whatever moves it. Every hand-over comes through StatusRoleChanged
+        struct Stand {
+            StringId64 npc = 0;
+            bool  here = false;                            // its AI runs on this PC now
+            float at = 0.0f, lastAt = 0.0f, speed = 0.0f, last[3] = {}, since = -1.0f, longest = 0.0f, from = 0.0f;
+            uint64_t skill = 0, state = 0;                 // what its AI did in the longest stand
+            bool  held = false;                            // the partner's grab stream held it in it
+        };
+        std::vector<Stand> g_stands;
+        void StandStart(StringId64 npc)
+        {
+            const uintptr_t o = ENTITY::DOES_EXIST(npc) ? static_cast<uintptr_t>(DcManager::LookupObject(npc)) : 0;
+            if (!o) return;
+            Stand s{ npc, OwnedHere(npc), g_clock, g_clock };
+            const auto f = g_followers.find(npc);
+            if (!s.here) s.speed = std::hypot(Rd<float>(o + 0x1DA0), Rd<float>(o + 0x1DA8));
+            else if (f != g_followers.end()) s.speed = f->second.runAt == g_clock ? f->second.runSpeed : f->second.hostSpeed;
+            const Vector3 p = LOCATOR::GET_TRANSFORM(npc).Position;
+            s.last[0] = p.x; s.last[1] = p.y; s.last[2] = p.z;
+            std::erase_if(g_stands, [npc](const Stand& e) { return e.npc == npc; });
+            g_stands.push_back(s);
+        }
+        void TickStands()
+        {
+            std::erase_if(g_stands, [](Stand& s) {
+                const uintptr_t o = ENTITY::DOES_EXIST(s.npc) && !IsDead(s.npc) ? static_cast<uintptr_t>(DcManager::LookupObject(s.npc)) : 0;
+                if (!o) return true;
+                if (g_clock - s.lastAt < 0.1f) return false;
+                const Vector3 p = LOCATOR::GET_TRANSFORM(s.npc).Position;
+                const float v = std::hypot(p.x - s.last[0], p.z - s.last[2]) / (g_clock - s.lastAt);
+                if (v >= (std::max)(0.5f, s.speed * 0.3f)) s.since = -1.0f;   // a run that became a slow walk counts too
+                else {
+                    if (s.since < 0.0f) s.since = s.lastAt;
+                    if (g_clock - s.since > s.longest) {
+                        s.longest = g_clock - s.since;
+                        s.from = s.since - s.at;
+                        s.held = s.npc == g_rvNpc;
+                        const uintptr_t sk = s.here ? Rd<uintptr_t>(o + 0x3080) : 0;
+                        s.skill = Rd<uint64_t>(sk + 0x78);
+                        s.state = Rd<uint64_t>(Rd<uintptr_t>(Rd<uintptr_t>(sk + 0x18) + 0x10) + 0x10);
+                    }
+                }
+                s.last[0] = p.x; s.last[1] = p.y; s.last[2] = p.z;
+                s.lastAt = g_clock;
+                if (g_clock - s.at < 2.5f) return false;
+                static int s_logs = 0;
+                if (++s_logs <= 600)
+                    TO1_LOG("[stand] %016llX now runs on %s: %.1f m/s before, longest stand %.2f s from %.2f s on, skill %016llX state %016llX%s\n",
+                        static_cast<unsigned long long>(s.npc), s.here ? "this PC" : "the other PC", s.speed, s.longest, s.from,
+                        static_cast<unsigned long long>(s.skill), static_cast<unsigned long long>(s.state), s.held ? ", held by the partner's grab" : "");
+                return true;
+            });
+        }
+
         void StatusRoleChanged(StringId64 npc)
         {
+            StandStart(npc);
             if (OwnedHere(npc)) { g_rxWeapon.erase(npc); g_hostEnemyWeapon.erase(npc); }   // the weapon of the turn before
             // Force an initial snapshot (including zero) on taking authority.
             // Preserve sequence history so old retries cannot resurrect effects.
@@ -3350,6 +3422,143 @@ namespace coop::enemies {
             g_statusAccum = 0.0f;
             ClearGore();
         }
+
+        // ---- the game's own rescue, on the PC of the player who is held
+        uint64_t g_ourMove = 0;                 // our player's melee move and since when (TickLocalGrab)
+        float    g_ourMoveAt = 0.0f;
+        int      g_saveRow = -1;                // the rescue that fits it (downed::anim::kSaves), -1 = none
+        float    g_saveAp[4] = {};              // its anchor: x, y, z, yaw
+        // ---- on the PC of the one who rescues: what the last pose packet of the grab offered
+        uint32_t g_rvSave = 0, g_rvSeq = 0;     // and that packet's number
+        float    g_rvAp[4] = {};
+        StringId64 LivePartnerCopy();
+
+        // Which of the game's own rescues fits the move our player is in: its two moves and the three clips must be here, each on the body that plays it.
+        int SaveFor(uint64_t move, StringId64 npc)
+        {
+            const int row = downed::anim::SaveRow(move);
+            const StringId64 him = LivePartnerCopy();
+            if (row < 0 || !npc || !him || !downed::anim::SavesHere()) return -1;
+            const auto& s = downed::anim::kSaves[row];
+            const auto here = [](uint64_t id) { const auto p = reinterpret_cast<uintptr_t>(DcManager::Lookup(id)); return p && Rd<uint64_t>(p) == id; };
+            const auto has = [](StringId64 who, const downed::anim::Clip& c) { return downed::anim::ClipOk(floatFromUint64(DC::Call<"get-animation-duration">(who, c.sid)), c.secs); };
+            const bool moves = here(s.foe) && here(s.victim), ours = has(SID("player"), s.held), its = has(npc, s.enemy), his = has(him, s.main);
+            static int s_logs = 0;
+            if (++s_logs <= 200) TO1_LOG("[pull] the game's own rescue %d fits: moves %d, clips on us %d, on the enemy %d, on the partner's copy %d\n", row + 1, moves, ours, its, his);
+            return moves && ours && its && his ? row : -1;
+        }
+
+        // its anchor right now: in the open where the enemy stands, else that of our own move (it leans on the wall)
+        bool SaveAnchor(const downed::anim::Save& s, StringId64 npc)
+        {
+            const Transform t = LOCATOR::GET_TRANSFORM(npc);
+            downed::anim::Ap ap{ t.Position.x, t.Position.y, t.Position.z, downed::anim::YawOf(t.Rotation.x, t.Rotation.y, t.Rotation.z, t.Rotation.w) };
+            if (s.wall && (!downed::anim::ReadFrame(DC::Call<"get-player-ap-ref">(), ap)
+                || !(std::hypot(ap.x - t.Position.x, ap.y - t.Position.y, ap.z - t.Position.z) < 1.5f))) return false;
+            g_saveAp[0] = ap.x; g_saveAp[1] = ap.y; g_saveAp[2] = ap.z; g_saveAp[3] = ap.yaw;
+            return true;
+        }
+
+        // the enemy leaves the struggle, or a wait of `in` seconds, before our player begins to lose it
+        bool SaveInTime(const downed::anim::Save& s, float in) { return g_clock - g_ourMoveAt + in + downed::anim::kSaveSpare < s.loseS; }
+
+        // behind the joints of a grab's pose: the rescue the partner can start now, or that it runs. Answers the words added
+        int AddSaveOffer(CoopVictimPosePayload& pkt, StringId64 npc)
+        {
+            using namespace downed::anim;
+            uint32_t word = 0;
+            if (g_pulled.him && npc == g_pulled.npc) word = static_cast<uint32_t>(g_pulled.save - kSaves + 1) | kSaveRuns;
+            else if (!g_pulled.off && g_saveRow >= 0 && npc == g_localGrabNpc && (g_pulled.save || (SaveInTime(kSaves[g_saveRow], kSaves[g_saveRow].intro.secs) && PLAYER::GET_HEALTH() >= kSaveHealth))
+                && SaveAnchor(kSaves[g_saveRow], npc)) word = static_cast<uint32_t>(g_saveRow + 1);
+            if (!word || pkt.count + kSaveWords > kCoopPoseJoints) return 0;
+            memcpy(&pkt.q[pkt.count], g_saveAp, sizeof g_saveAp);
+            pkt.q[pkt.count + 4] = word;
+            return kSaveWords;
+        }
+
+        // The enemy leaves the running move and may not start a new one for a moment (not SetEnemyMeleeBlocked: TickRemoteBuddy gives those back every
+        // 0.1 s). Our player stays in the move alone, and the game's own event for that plays his recovery (exe+EF5260). TickPulled does the rest.
+        void LetGo(StringId64 npc)
+        {
+            EndPulled();
+            if (ENTITY::DOES_EXIST(npc) && !IsDead(npc)) DC::Call<"npc-disable-melee">(npc);
+            g_pulled = { npc, g_clock };
+            g_pulled.off = true;
+        }
+
+        // our player is in a struggle with it that he can still win, and our own companion is not rescuing him already (the game's own lock)
+        bool HeldBy(StringId64 npc)
+        {
+            return npc == g_localGrabNpc && downed::SelfState() == downed::State::Up && downed::Struggle(downed::EnemyMoveFlags()) && DC::Call<"npc-in-melee-with-player?">(npc) == 1
+                && DC::Call<"fact-bool">(SID("player"), SID("buddy-struggle-save-active"), 0ull) != 1;
+        }
+
+        // save, left: the game's own rescue he has begun (its row + 1, above it the number of the last pose he saw; 0 = none) and how long he still steps in.
+        // shortcut: a request can come up to 30 s late (kEventExpireStateSeconds); it only ever frees us from this very enemy, and a late one is a short pull.
+        void PulledOff(StringId64 npc, uint32_t save, float left)
+        {
+            const unsigned long long id = static_cast<unsigned long long>(npc), f = static_cast<unsigned long long>(downed::EnemyMoveFlags());
+            if (npc == g_pulled.npc || !HeldBy(npc)) {
+                TO1_LOG("[pull] too late or no struggle: %016llX (move flags %llX)\n", id, f);
+                return;
+            }
+            const bool fresh = ((g_vpSeq - (save >> 8)) & 0xFFFFFFu) < 15;   // 20 to 29 go out a second: else his pose is over 0.5 to 0.75 s old, his own part is over
+            save &= 0xFF;
+            if (save && fresh && g_saveRow == static_cast<int>(save) - 1) {
+                const auto& s = downed::anim::kSaves[g_saveRow];
+                int ping = 0;
+                for (NetPlayer& p : NetPlayers::Remotes()) if (p.spawned) ping = p.PingMs();
+                const float wait = downed::anim::SaveWait(s, left, ping);
+                if (SaveInTime(s, wait)) {
+                    EndPulled();
+                    g_pulled = { npc, g_clock + wait, &s };
+                    TO1_LOG("[pull] the partner comes for %016llX: the game's own rescue %u in %.2f s (ping %d)\n", id, save, wait, ping);
+                    return;
+                }
+            }
+            LetGo(npc);
+            TO1_LOG("[pull] the partner pulls %016llX off us (move flags %llX, rescue %u)\n", id, f, save);
+        }
+
+        // Both halves in one frame, as the game's own script does it. The enemy first: refused, nothing has happened yet. Our half has no defender:
+        // that move would leave its defender with 1 health.
+        bool StartSave()
+        {
+            const StringId64 n = g_pulled.npc, him = LivePartnerCopy();
+            const auto& s = *g_pulled.save;
+            if (!him || !SaveAnchor(s, n)) return false;
+            const uint64_t ap = MEMORY::ALLOC_BOUND_FRAME(Vector3(g_saveAp[0], g_saveAp[1], g_saveAp[2]), Quaternion(0.0f, std::sin(g_saveAp[3] * 0.5f), 0.0f, std::cos(g_saveAp[3] * 0.5f)));
+            if (!ap || ap == ~0ull) return false;
+            const bool foe = DC::Call<"start-melee-action">(him, n, s.foe, ap, 0ull, 0ull, 0ull, 0ull) == 1;
+            const bool ours = foe && DC::Call<"start-melee-action">(SID("player"), 0ull, s.victim, ap, 0ull, 0ull, 0ull, 0ull) == 1;
+            TO1_LOG("[pull] the game's own rescue: enemy and copy %s, our half %s, its health %.0f\n", foe ? "start" : "REFUSED", ours ? "starts" : "REFUSED", EnemyHealth(n));
+            if (foe) { g_pulled.off = true; g_pulled.at = g_clock; g_pulled.him = him; }
+            return foe;
+        }
+    }
+
+    bool JustPulledOff() { return g_pulled.off && g_clock - g_pulled.at < downed::kPullHard; }
+
+    StringId64 PullTarget()
+    {
+        if (!g_rvNpc || g_clock - g_rvLast > 0.25f || g_rvDeadAt.count(g_rvNpc) || !ENTITY::DOES_EXIST(g_rvNpc) || IsDead(g_rvNpc)) return 0;
+        for (NetPlayer& p : NetPlayers::Remotes())
+            if (p.spawned && p.State().inMelee == 3) return g_rvNpc;
+        return 0;
+    }
+
+    void AskPull(StringId64 npc, uint32_t save, float left)
+    {
+        SendStatus(npc, static_cast<uint8_t>(coop::kCoopStatusRequest | coop::kCoopStatusPull), save ? save | g_rvSeq << 8 : 0u, left);
+        TO1_LOG("[pull] we pull %016llX off the partner (rescue %u, %.2f s)\n", static_cast<unsigned long long>(npc), save, left);
+    }
+
+    uint32_t SaveOffer(float (&ap)[4], bool& runs)
+    {
+        if (!g_rvNpc || g_clock - g_rvLast > 0.25f) return 0;
+        memcpy(ap, g_rvAp, sizeof ap);
+        runs = (g_rvSave & downed::anim::kSaveRuns) != 0;
+        return g_rvSave & 0xFF;
     }
 
     void OnEnemyStatus(uint8_t senderSlot, const uint8_t* data, uint8_t size)
@@ -3364,6 +3573,7 @@ namespace coop::enemies {
         const uintptr_t proc = ENTITY::DOES_EXIST(npc) ? static_cast<uintptr_t>(DcManager::LookupObject(npc)) : 0;
         if (proc ? IsDead(npc) || !IsOfClass(proc, kRvaCharacterClassId) : (e.bits & coop::kCoopStatusRequest) != 0) return;   // the burn call below trusts its argument
         if (e.bits & coop::kCoopStatusRequest) {                   // the partner's copy caught fire / was stunned by its throw: so is the real enemy
+            if (e.bits & coop::kCoopStatusPull) { PulledOff(npc, e.stunFlags, e.stunLeft); return; }
             if (!OwnedHere(npc)) return;
             if ((e.bits & coop::kCoopStatusBurning) && !OnFireAt(proc) && StartBurnAt(proc))
                 TO1_LOG("[status] partner's copy of %016llX caught fire: ignited here\n", static_cast<unsigned long long>(npc));
@@ -3759,8 +3969,8 @@ namespace coop::enemies {
             const auto eligible = [](StringId64 npc) {
                 return npc != g_rvNpc && !BossIgcHolds(npc) && !g_clientOwnedHost.count(npc);
             };
-            const bool playerInMelee = coop::LocalMeleeActive(DC::Call<"character-in-melee-attack?">(SID("player")),
-                MELEE::GET_CURRENT_MELEE_ACTION(SID("player")));
+            const uint64_t move = MELEE::GET_CURRENT_MELEE_ACTION(SID("player"));
+            const bool playerInMelee = coop::LocalMeleeActive(DC::Call<"character-in-melee-attack?">(SID("player")), move);
             auto npcEngaged = [](StringId64 npc) {
                 // An unrelated melee with a companion is not a pair with this player.
                 return coop::PairedWithPlayer(DC::Call<"npc-in-melee-with-player?">(npc),
@@ -3796,6 +4006,13 @@ namespace coop::enemies {
                 }
             }
 
+            if (move != g_ourMove) {
+                g_ourMove = move;
+                g_ourMoveAt = g_clock;
+                g_saveRow = SaveFor(move, active);
+            }
+            // in the game's own rescue it is in a move with the partner's copy: he must go on seeing it as ours
+            if (g_pulled.him && eligible(g_pulled.npc) && ENTITY::DOES_EXIST(g_pulled.npc) && !IsDeadOrZeroHp(g_pulled.npc)) active = g_pulled.npc;
             if (active != g_localGrabNpc) {
                 const StringId64 prev = g_localGrabNpc;
                 g_localGrabNpc = active;
@@ -3831,6 +4048,54 @@ namespace coop::enemies {
                         TO1_LOG("[grab] we grabbed %016llX\n", static_cast<unsigned long long>(active));
                     }
                 }
+            }
+        }
+
+        // after PulledOff, every frame, right after TickLocalGrab: our player must come out of the move, then the enemy reels
+        void TickPulled()
+        {
+            const StringId64 n = g_pulled.npc;
+            if (!n) return;
+            const float t = g_clock - g_pulled.at;
+            if (!g_pulled.off) {                              // the partner is still stepping in
+                if (!HeldBy(n)) {
+                    TO1_LOG("[pull] the struggle was over before the game's own rescue began\n");
+                    if (n == g_localGrabNpc && downed::SelfState() == downed::State::Down) LetGo(n);     // another hit downed us in its grip: it lets go all the same
+                    else g_pulled = {};
+                } else if (g_ourMove != g_pulled.save->loop || (t >= 0.0f && !StartSave())) LetGo(n);
+                return;
+            }
+            if (!g_pulled.him && t >= downed::kPullBlock) { EndPulled(); return; }
+            const bool gone = !ENTITY::DOES_EXIST(n) || IsDeadOrZeroHp(n);      // our player can still be in the move
+            if (!g_pulled.seen && t >= 0.15f) {               // the engine starts his recovery when it next runs the move, not in the frame of the pull
+                g_pulled.seen = true;
+                TO1_LOG("[pull] our next move %016llX, the enemy's %016llX, its health %.0f\n", static_cast<unsigned long long>(MELEE::GET_CURRENT_MELEE_ACTION(SID("player"))),
+                    gone ? 0ull : static_cast<unsigned long long>(MELEE::GET_CURRENT_MELEE_ACTION(n)), gone ? 0.0f : EnemyHealth(n));
+            }
+            // still the victim, and nobody else has us: the loop he was left in ends with the losing finisher. Our own strike on it is never cut
+            if (!g_pulled.hard && t >= downed::kPullHard && downed::KillMove(downed::EnemyMoveFlags())
+                && (!g_localGrabNpc || g_localGrabNpc == n) && !g_meleeOnTheirs && !BossIgcActive()
+                && (!g_pulled.him || g_ourMoveAt < g_pulled.at)) {           // in the rescue only the old move: a new one is another enemy's grab
+                g_pulled.hard = true;
+                net::engine::StopMeleeAction(SID("player"));
+                if (!gone && !g_pulled.him) DC::Call<"npc-abort-melee-action">(n);      // in the rescue it is in another one by now
+                TO1_LOG("[pull] still in the move after %.2f s: cut hard (normal for a dog)\n", t);
+            }
+            if (g_pulled.him) {
+                if (!gone && t < g_pulled.save->foeS && (t < 0.1f || DC::Call<"characters-in-melee?">(n, g_pulled.him, 0ull) == 1)) return;   // its half plays: no stun into that
+                TO1_LOG("[pull] the game's own rescue ended after %.2f s%s\n", t, gone ? ": it is dead" : "");
+                if (!gone && DC::Call<"npc-in-melee-with-player?">(n) == 1 && !downed::EnemyMoveFlags()) EndPulled();     // our own strike has it already
+                else LetGo(n);                                // dead too: our player can still be in the old move
+                return;
+            }
+            if (gone || g_pulled.stunned || DC::Call<"npc-in-melee-with-player?">(n) == 1) return;
+            if (t < downed::kPullStunTry) {
+                DC::Call<"npc-stun">(n, downed::kPullStun, 0x200u);
+                g_pulled.stunned = DC::Call<"npc-is-stunned?">(n) == 1;
+                if (g_pulled.stunned) TO1_LOG("[pull] stunned after %.2f s\n", t);
+            } else if (!g_pulled.told) {
+                g_pulled.told = true;
+                TO1_LOG("[pull] it refuses the stun\n");
             }
         }
 
@@ -3977,7 +4242,8 @@ namespace coop::enemies {
             pkt.pad = g_vpIsGrab ? 0 : 1;              // 1 = a death / execution: the partner may not melee / grab it any more
             memcpy(pkt.t0, t0, sizeof t0);
             for (int j = 0; j < n; ++j) pkt.q[j] = PackPoseQuat(q[j]);
-            net::session::SendCoopVictimPose(&pkt, offsetof(CoopVictimPosePayload, q) + sizeof(uint32_t) * n);
+            const int more = g_vpIsGrab ? AddSaveOffer(pkt, npc) : 0;
+            net::session::SendCoopVictimPose(&pkt, offsetof(CoopVictimPosePayload, q) + sizeof(uint32_t) * (n + more));
             ++g_vpPackets;
         }
 
@@ -4112,6 +4378,7 @@ namespace coop::enemies {
         if (!coop::CombatPoseHasValidTransform(pkt.pos, pkt.rot)) return;
         for (float f : pkt.t0) if (!SaneNumber(f)) return;
         if (!g_victimOrder.Accept(pkt.seq)) return;
+        if (!(pkt.pad & 1) && g_clock < g_copyIgnoredTill && OwnedHere(pkt.npc)) return;   // he is down: the strike that downed him is no grab, that enemy runs here
         if (!ENTITY::DOES_EXIST(pkt.npc) || IsPuppet(pkt.npc) || IsDead(pkt.npc)) return;
         const uintptr_t obj = static_cast<uintptr_t>(DcManager::LookupObject(pkt.npc));
         const uintptr_t ac = obj ? Rd<uintptr_t>(obj + 0x1B8) : 0;
@@ -4139,6 +4406,13 @@ namespace coop::enemies {
         }
         PoseHeldEnemy(pkt);
         g_rvLast = g_clock;
+        g_rvSeq = pkt.seq;
+        g_rvSave = 0;
+        if (n + downed::anim::kSaveWords <= kCoopPoseJoints && size >= offsetof(CoopVictimPosePayload, q) + sizeof(uint32_t) * (n + downed::anim::kSaveWords)) {
+            memcpy(g_rvAp, &pkt.q[n], sizeof g_rvAp);
+            const uint32_t word = pkt.q[n + 4], row = word & 0xFF;
+            if (row >= 1 && row <= static_cast<uint32_t>(downed::anim::kSaveNum) && SaneNumber(g_rvAp[3]) && Dist3(g_rvAp, pkt.pos) < 6.0f) g_rvSave = word;   // the enemy leaves the anchor by up to 3 m; NaN: no
+        }
     }
 
     // ------------------------------------------------------------------ combat animation streaming
@@ -4812,8 +5086,7 @@ namespace coop::enemies {
             return 0;
         }
 
-        constexpr float kIgnoreSec = 0.5f;
-        float g_weIgnoredTill = -1.0f, g_copyIgnoredTill = -1.0f;   // g_clock: NPCs ignore our downed player / the partner's copy till then (TickDownedIgnore)
+        constexpr float kIgnoreSec = 1.5f;   // the rise after a revive takes 1.46 s and he can do nothing in it
         // whom an enemy that runs here again wakes aware of. While his copy is ignored: our player (0), the only one left to fight.
         StringId64 WakePartner(uint64_t& wake)
         {
@@ -4843,6 +5116,8 @@ namespace coop::enemies {
             const char* why = nullptr;                     // why it doesn't run on, nullptr = it does. Measured either way
             bool        released = false;
             float       at = 0.0f, speed = 0.0f, soon = -1.0f, slowest = 1.0e9f, own = -1.0f;
+            StringId64  foe = 0;                           // FightHere: whom it hunts from its first frame on
+            bool        force = false;
         };
         std::vector<RunOn> g_runOn;
 
@@ -4884,6 +5159,12 @@ namespace coop::enemies {
             float vx = 0.0f, vz = 0.0f;
             r.why = no ? no : coop::RunOnVelocity(f.runStep, r.speed, yaw, vx, vz);
             if (!r.why) {
+                if (r.stance == 0) {   // it never hunted on this PC: a calm infected has no run, "go on" would make it walk
+                    const uintptr_t info = Rd<uintptr_t>(o + 0x35D0);
+                    const uint64_t calm = Rd<uint64_t>(info + 8);   // the call also overwrites the stance it goes back to when it calms down
+                    DC::Call<"npc-set-demeanor">(npc, 2ull, 1ull);
+                    if (info && calm) Wr<uint64_t>(info + 8, calm);
+                }
                 alignas(16) float v[4] = { vx, 0.0f, vz, 0.0f }, dir[4] = { vx / r.speed, 0.0f, vz / r.speed, 0.0f };
                 alignas(16) uint32_t params[28] = {};      // NavigateParams, 0x64 bytes, as the engine's own caller exe+559590 fills them
                 params[0x3C / 4] = r.speed < 4.2f ? 1u : 2u;   // run / sprint
@@ -4922,6 +5203,10 @@ namespace coop::enemies {
                     const StringId64 partner = host ? WakePartner(r.wake) : 0;   // as in ReclaimFromClient
                     ReleaseTakeOver(r.npc, partner ? 0ull : r.wake);
                     if (partner) DC::Call<"npc-make-aware-of">(r.npc, partner, 4ull, 0ull);
+                    if (r.foe && ENTITY::DOES_EXIST(r.foe)) {
+                        DC::Call<"npc-make-aware-of">(r.npc, r.foe, coop::aggro::kAwareCertain, 0ull);
+                        if (r.force) DC::Call<"npc-force-target">(r.npc, r.foe);
+                    }
                     Wr<uint8_t>(o + 0x2AF0, static_cast<uint8_t>(Rd<uint8_t>(o + 0x2AF0) | 0x10));   // it thinks this frame
                     r.released = true;
                     r.at = g_clock;
@@ -4932,7 +5217,7 @@ namespace coop::enemies {
                 const float speed = std::hypot(v[0], v[2]), t = g_clock - r.at;
                 const uintptr_t nav = Rd<uintptr_t>(o + 0x1BC0);
                 const bool blind = StillOnRunOn(nav);
-                r.slowest = (std::min)(r.slowest, speed);
+                if (t >= 0.1f) r.slowest = (std::min)(r.slowest, speed);   // the first frames are its start: always near 0
                 if (r.soon < 0.0f && t >= 0.1f) r.soon = speed;
                 if (r.own < 0.0f && !blind) r.own = t;
                 if (t < 0.4f) return false;
@@ -4948,7 +5233,7 @@ namespace coop::enemies {
             });
         }
 
-        // runOn: nothing after this call tells it whom to hunt, so its AI may start a frame later
+        // runOn: its AI may start a frame later. Whom it hunts then: FightHere, not a direct call
         void ReclaimFromClient(StringId64 npc, const char* why, bool runOn = false)
         {
             if (!npc || g_clientOwnedHost.erase(npc) == 0) return;
@@ -5013,6 +5298,14 @@ namespace coop::enemies {
             if (++g_authLogs <= 60 || g_authLogs % 50 == 0)
                 TO1_LOG("[enemy-ai] %016llX runs on the host again (%s)\n", static_cast<unsigned long long>(npc), why);
         }
+        // right after ReclaimFromClient: it fights this one. While it runs on, its AI is still off: told when that starts
+        void FightHere(StringId64 npc, StringId64 foe, bool force)
+        {
+            for (RunOn& r : g_runOn)
+                if (r.npc == npc && !r.released) { r.foe = foe; r.force = force; r.fresh = true; return; }   // fresh: OnBuddyFoe comes before this frame's Tick
+            DC::Call<"npc-make-aware-of">(npc, foe, coop::aggro::kAwareCertain, 0ull);
+            if (force) DC::Call<"npc-force-target">(npc, foe);
+        }
 
         void ClearAllAggro()
         {
@@ -5023,7 +5316,7 @@ namespace coop::enemies {
                 ++released;
             }
             for (const auto& [npc, st] : g_aggro)
-                if (st.target == coop::aggro::AggroTarget::Partner && npc && ENTITY::DOES_EXIST(npc) && !IsDead(npc)) {
+                if ((st.target == coop::aggro::AggroTarget::Partner || st.foeForced) && npc && ENTITY::DOES_EXIST(npc) && !IsDead(npc)) {
                     ReleaseAggro(npc);
                     ++released;
                 }
@@ -5036,6 +5329,7 @@ namespace coop::enemies {
             RestoreZonesToHost();
             g_copyTrailN = g_copyTrailHead = 0;
             g_dogSniffAt.clear();
+            for (const auto& [npc, rx] : g_foeRx) if (rx.applied && ENTITY::DOES_EXIST(npc) && !IsDead(npc)) DC::Call<"npc-force-target">(npc, 0ull);
             g_foeRx.clear();
             g_foeAskAt.clear();
         }
@@ -5056,7 +5350,8 @@ namespace coop::enemies {
         // a host-run enemy hunts the partner's copy, re-applied every 2 s; ReleaseAggro undoes it on swap / delegate
         void HuntCopy(StringId64 npc, StringId64 partnerSid, AggroState& st)
         {
-            if (st.target == coop::aggro::AggroTarget::Partner && g_clock - st.capForcedAt < 2.0f) return;
+            // just taken back: its AI may still be off (RunOn), and the engine drops "certain" when "lost" was told in the same frame. At the next look
+            if (g_clock - st.lastSwapAt < 0.1f || (st.target == coop::aggro::AggroTarget::Partner && g_clock - st.capForcedAt < 2.0f)) return;
             st.capForcedAt = g_clock;
             DC::Call<"npc-make-aware-of">(npc, partnerSid, coop::aggro::kAwareCertain, 0ull);   // was 4 = "lost"
             DC::Call<"npc-force-target">(npc, partnerSid);
@@ -5183,7 +5478,7 @@ namespace coop::enemies {
             if (g_clientOwnedLocal.empty() || (!rb && !hc)) return;
             static int s_logs = 0;
             for (StringId64 npc : g_clientOwnedLocal) {
-                if (!ENTITY::DOES_EXIST(npc) || IsDeadOrZeroHp(npc) || g_foeRx.count(npc) != 0) continue;
+                if (!ENTITY::DOES_EXIST(npc) || IsDeadOrZeroHp(npc) || g_foeRx.count(npc) != 0 || (g_pulled.him && npc == g_pulled.npc)) continue;   // the game's own rescue pairs it with his copy
                 const bool mRb = rb && DC::Call<"characters-in-melee?">(npc, rb, 0ull) == 1;
                 const bool mHc = hc && DC::Call<"characters-in-melee?">(npc, hc, 0ull) == 1;
                 const auto follower = g_followers.find(npc);
@@ -5453,9 +5748,9 @@ namespace coop::enemies {
                         st.lastApplyAt = g_clock;
                     }
                     else if (wasClientOwned || change) {       // Partner -> NativeHost
-                        ReclaimFromClient(c.npc, in.hostHitRecent ? "we hit it" : *why ? why : "it turned to us", !in.hostHitRecent && !hostPaired);
+                        ReclaimFromClient(c.npc, in.hostHitRecent ? "we hit it" : *why ? why : "it turned to us", !hostPaired);
                         ReleaseAggro(c.npc);
-                        if (wasClientOwned && in.hostHitRecent) DC::Call<"npc-make-aware-of">(c.npc, hostSid, coop::aggro::kAwareCertain, 0ull);   // it knows who shot it (was 4 = "lost")
+                        if (wasClientOwned && in.hostHitRecent) FightHere(c.npc, hostSid, false);   // it knows who shot it (was 4 = "lost")
                         if (wasClientOwned && hostPaired && !in.hostHitRecent) DC::Call<"npc-make-aware-of">(c.npc, hostSid, coop::aggro::kAwareCertain, 0ull);
                         // no hand-off back for a cooldown: ReclaimFromClient wakes it aware of the partner's copy only, CheckFoe
                         // then saw it target that copy and delegated it again (18:32:53.063 reclaimed "the host hit it" -> 53.570 [foe] host -> client)
@@ -5496,7 +5791,7 @@ namespace coop::enemies {
 
     // The timed "ignored by NPCs" that set-focusable-ignore/f writes (exe+1B10C60): char +0x380 = its clock ([+0xD0] + 0x10, 300 << 32 a second). Ignored
     // while that is under 1/30 s old (exe+1B05BF0, signed). Written kIgnoreSec ahead every frame of the down, so it outlasts a slow frame, is the short
-    // grace after getting up, and ends by itself whatever happens to the down. Never the game's own bit (+0x379).
+    // protection while he gets up, and ends by itself whatever happens to the down. Never the game's own bit (+0x379).
     void TickDownedIgnore(bool self, bool partner)
     {
         static bool s_self = false, s_partner = false;
@@ -5895,6 +6190,7 @@ namespace coop::enemies {
     // Never dispatch a pending kill into another encounter or keep a stale capture object.
     static void ClearEnemyStreams()
     {
+        EndPulled();
         g_victimOrder = {};
         g_combatOrder.clear();
         g_rvDeadAt.clear();
@@ -6087,6 +6383,7 @@ namespace coop::enemies {
         TickRunOn();            // before anything that tells an enemy whom to hunt
         TickTxEnemyAnim();      // first: a melee victim must be known before TickDamage sees it die
         TickLocalGrab();        // stream live grabs from either player
+        TickPulled();
         TickLocalBulletHits();  // send real hit-zone metadata before TickDamage sends HP
         TickEnemyThrows();      // enemy throws of the enemies whose AI runs here
         TickCombatPlayout(dt);  // before the companion and the followers are placed
@@ -6106,8 +6403,9 @@ namespace coop::enemies {
         {   // "invisible enemies" shows an enemy only in a melee with OUR player (npc-in-melee-with-player?). One in a
             // melee / grab / execution with the PARTNER (replayed here) gets the card's own reveal (flash + 0.7 s fade; re-sent once it ended)
             static float s_revealAt = 0.0f;
-            if ((g_rxAnimNpc || g_rvNpc) && (g_clock - s_revealAt >= 0.1f || g_clock < s_revealAt)) {
+            if ((g_rxAnimNpc || g_rvNpc || g_pulled.him) && (g_clock - s_revealAt >= 0.1f || g_clock < s_revealAt)) {
                 s_revealAt = g_clock;
+                if (g_pulled.him) RevealInvisibleCopy(g_pulled.npc);      // the game's own rescue: with the partner's copy, no longer with us
                 RevealInvisibleCopy(g_rxAnimNpc);
                 if (g_rvNpc != g_rxAnimNpc) RevealInvisibleCopy(g_rvNpc);
             }
@@ -6172,6 +6470,7 @@ namespace coop::enemies {
                 else if (g_alive.have) { g_nextReconcile = g_clock + 2.0f; LogWaveSync(); }
             }
         }
+        TickStands();
         LogNoReturnEnemySids();
     }
 
@@ -6256,7 +6555,7 @@ namespace coop::enemies {
                 g_unclaimedDone.insert(s.npc);
                 const int64_t ownAware = static_cast<int64_t>(DC::Call<"npc-get-awareness">(s.npc, SID("player")));   // missing native = -1
                 const uint8_t wake = coop::aggro::TakeAware(f.hostAlert, ownAware);
-                if (!RunOnStart(s.npc, f, takeYaw, wake, placed && !g_foeRx.count(s.npc) ? nullptr : "it fights here")) ReleaseTakeOver(s.npc, wake);
+                if (!RunOnStart(s.npc, f, takeYaw, wake, placed ? nullptr : "it fights here")) ReleaseTakeOver(s.npc, wake);
                 PublishFollowerPtrs();                     // immediately allow real native bullet/melee damage
                 PublishGuardedEnemies();
                 if (++g_authLogs <= 60 || g_authLogs % 50 == 0)
@@ -6482,7 +6781,6 @@ namespace coop::enemies {
             if (const uintptr_t phys = GameFn<PhysFn>(0x11C7070)(proc))   // the owner's exact launch, as NEVT_THROWPROJECTILE does
                 GameFn<VelFn>(0x11C8B00)(phys, vel);
             if (e.kind == kProjKindPustule) DropHeldSac(copy);
-            if (e.item == 0x51F309AB9D13A384ull) coop::ShowBombWarning(proc);   // the bombs-on-death card
         }
         if (!proc && ++g_throwRxLogs <= 400)
             TO1_LOG("[enemies] a throw of %016llX could not be shown (item %016llX)\n", static_cast<unsigned long long>(e.npc), static_cast<unsigned long long>(e.item));
@@ -6534,11 +6832,11 @@ namespace coop::enemies {
         st.lastSwapAt = g_clock;
         st.foeSide = -1;
         st.foeUntil = st.noDelegateUntil = g_clock + coop::aggro::kFoeHoldSec;
-        ReclaimFromClient(e.npc, "it fights our side's copy on the partner's PC");
+        ReclaimFromClient(e.npc, "it fights our side's copy on the partner's PC", true);
         const StringId64 lb = (g_localBuddySid && ENTITY::DOES_EXIST(g_localBuddySid) && !IsDead(g_localBuddySid)) ? g_localBuddySid : 0;
         const bool toBuddy = e.who == kCoopFoeCompanion && lb;
-        DC::Call<"npc-make-aware-of">(e.npc, toBuddy ? lb : SID("player"), coop::aggro::kAwareCertain, 0ull);   // was 4 = "lost"
-        if (toBuddy) { DC::Call<"npc-force-target">(e.npc, lb); st.foeForced = true; }
+        FightHere(e.npc, toBuddy ? lb : SID("player"), toBuddy);
+        if (toBuddy) st.foeForced = true;
         static int s_logs = 0;
         if (++s_logs <= 400) TO1_LOG("[enemy-ai] %016llX came back from the client: it fought our %s\n", static_cast<unsigned long long>(e.npc), toBuddy ? "companion" : "player");
     }

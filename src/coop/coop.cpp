@@ -1285,7 +1285,7 @@ namespace coop {
             return true;
         }
 
-        // a melee move with the partner as its DEFENDER (PlayerNetState.inMelee == 2) for 1 s = grabbed / bitten / choked.
+        // a melee move with the partner as its DEFENDER (PlayerNetState.inMelee 2 or 3) for 1 s = grabbed / bitten / choked.
         bool GrabHeld(int i, bool defender)
         {
             static float s_since[kMaxNetPlayers] = {};
@@ -1396,7 +1396,7 @@ namespace coop {
                     above = above > 0.0f ? above + (want - above) * (std::min)(1.0f, 8.0f * TIME::GET_DELTA_TIME()) : want;
                     const int hp = his == downed::State::Down && !down ? -1 : PartnerHealthByte(p);   // the 1 % he is held at says nothing
                     DrawNameTagFor(p.npcSid, p.name[0] ? p.name : "Partner", camPos, fx, fy, fz, above, hp,
-                        GrabHeld(p.netSlot, hp > 0 && p.State().inMelee == 2), down);
+                        GrabHeld(p.netSlot, hp > 0 && p.State().inMelee >= 2) || (hp > 0 && p.State().inMelee == 3), down);   // 3: at once, he can be helped
                 }
             if (!g_cfg.nametags) return;
 
@@ -2004,7 +2004,11 @@ namespace coop {
             g_hkNoChained.unsafe_fastcall<uint64_t*>(out, argc, args);
             if (g_vote.partnerCompanion && PartnerInRun()) {
                 *out = 1;
-                TO1_LOG("[enemies] no chained infected here: the partner brings a companion\n");
+                static uint32_t s_told = ~0u;              // asked again and again: 27,000 lines in one session
+                if (const uint32_t epoch = enemies::EncounterEpoch(); epoch != s_told) {
+                    s_told = epoch;
+                    TO1_LOG("[enemies] no chained infected here: the partner brings a companion\n");
+                }
             }
             return out;
         }
@@ -2593,17 +2597,22 @@ namespace coop {
             DebugDrawCommon::DrawTextPrintV(148.f * x, 76.f, 0.85f, _rgb(245, 245, 245), "%s", line);
         }
 
-        // The line over a downed player, nullptr when he isn't down or nothing of it may show: the run ends, the fight is won, a boss
-        // cinematic, our own pause menu, photo mode or tutorial card. The partner's pause only holds our clock (g_barrierFrozen): it stays.
+        // nothing of ours may show: the fight is won, a boss cinematic, our own pause menu, photo mode or tutorial card. The partner's pause only
+        // holds our clock (g_barrierFrozen): it stays.
+        bool HudFree()
+        {
+            return !g_localPause.menu && !g_ourCard && (g_barrierFrozen || !TIME::IS_GAME_PAUSED()) && !coop::enemies::EncounterDecided() && !coop::enemies::BossIgcActive();
+        }
+
+        // The line over a downed player, nullptr when he isn't down, the run ends or nothing may show
         const char* DownedLine(bool self)
         {
             const char* line = downed::ui::TagLine(self);
-            return line && !g_localPause.menu && !g_ourCard && (g_barrierFrozen || !TIME::IS_GAME_PAUSED())
-                && !coop::enemies::EncounterDecided() && !coop::enemies::BossIgcActive() ? line : nullptr;
+            return line && HudFree() ? line : nullptr;
         }
 
-        // The game's own hold button over the downed partner's body, as script function D046025F287A5085 shows it. Its script needs the
-        // progress every frame, without it the button leaves by itself.
+        // The game's own hold button over the downed partner's body, as script function D046025F287A5085 shows it, or on the back of the enemy we
+        // can pull off him. Its script needs the progress every frame, without it the button leaves by itself.
         void DrawRevivePrompt()
         {
             static bool s_full = false;
@@ -2611,12 +2620,13 @@ namespace coop {
             const float hold = downed::PartnerRevive();
             const bool done = hold >= 1.0f;
             if (!done) s_full = false;
-            if (s_full || !(done || downed::Reviving() || downed::CanStartRevive()) || !DownedLine(false)) return;
-            const StringId64 copy = downed::PartnerCopy();
-            const uintptr_t owner = copy ? static_cast<uintptr_t>(DcManager::LookupObject(copy)) : 0;
+            const StringId64 foe = HudFree() ? downed::PullPrompt() : 0;
+            if (!foe && (s_full || !(done || downed::Reviving() || downed::CanStartRevive()) || !DownedLine(false))) return;
+            const StringId64 on = foe ? foe : downed::PartnerCopy();
+            const uintptr_t owner = on ? static_cast<uintptr_t>(DcManager::LookupObject(on)) : 0;
             if (!owner) return;
             const uint64_t id = g_clock >= s_retryAt && GameWidgetsOk()
-                ? ShowGameWidgetRaw(0x6818B9ED8BCC1F25ull, "pc/button-prompt/button-hold-pc", owner, 0, 0.45f, 6, 0.0f) : 0;   // 0 = where the body lies: beside the ring over the head
+                ? ShowGameWidgetRaw(0x6818B9ED8BCC1F25ull, "pc/button-prompt/button-hold-pc", owner, foe ? SID("targChest") : 0, foe ? 0.0f : 0.45f, 6, 0.0f) : 0;   // 0 = where the body lies: beside the ring over the head; targChest: dogs have no spined
             static int s_told = -1;
             if (s_told != (id != 0)) {
                 s_told = id != 0;
@@ -2624,7 +2634,7 @@ namespace coop {
             }
             if (!id) {
                 if (g_clock >= s_retryAt) s_retryAt = g_clock + 5.0f;   // no error print of the game every frame
-                DC::Call<"hud-draw-interactable-on-object-aux">(SID("interact-default"), copy, SID("headb"), 0ull, 0ull, 0ull);
+                DC::Call<"hud-draw-interactable-on-object-aux">(SID("interact-default"), on, foe ? SID("targChest") : SID("headb"), 0ull, 0ull, 0ull);
                 return;
             }
             s_full = done;                                 // 1 starts the success fill, so it is said once; a hold let go above 0.9 would play it too
@@ -4143,16 +4153,6 @@ namespace coop {
         constexpr float    kPoseInterval = 1.0f / 30.0f;
 
         void SendGunPoses(uint32_t sendMs);
-    }
-
-    // ss-w-modifiers-ingame does this for a bomb its own PC threw; all in one tick, the widget goes away in a frame without its bomb.
-    void ShowBombWarning(uintptr_t bomb)
-    {
-        const uint64_t h = Rd<uint64_t>(bomb + 0xC0);        // what throw-grenade gives the script
-        const uint64_t id = h && GameWidgetsOk() ? ShowGameWidgetRaw(0x6818B9ED8BCC1F25ull, "t2r-hud-rogue/t2r-hud-modifier-bomb", bomb, 0, 0.5f, 5, 0.0f) : 0;
-        if (!id) return;
-        DC::Call<"gui2-assign-to-category">(id, 512ull);
-        DC::Call<"send-event">(0xA03439E68FA0138Cull, id, DC::Call<"new-boxed-value">(7ull, h));
     }
 
     bool ScoreScreenPose()

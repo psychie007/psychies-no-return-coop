@@ -6,6 +6,7 @@
 //
 // The downed player's PC alone decides down / up / dead and runs the clock. The reviver's PC alone decides his hold. The host only sets the time.
 
+#include <cmath>
 #include <cstdint>
 #include "net/protocol/net-protocol.hpp"
 
@@ -36,6 +37,24 @@ namespace coop::downed {
 
     // attack_def +0x60 (checked over all 1,217 melee attacks of the game): 2 grapple, 0x10 finisher. Never the macro at +0x10, plain strikes have it too.
     constexpr bool KillMove(uint64_t flags) { return (flags & 0x12) != 0; }
+
+    // PULLING AN ENEMY OFF THE PARTNER. A grab he can still win: a grapple, no finisher, not won already (0x08000000: 77D513F986EAC2B4, BBF1EA22D682D7D1)
+    constexpr bool Struggle(uint64_t flags) { return (flags & 2) && !(flags & 0x08000010); }
+    constexpr float kPullRange = 2.0f, kPullHeight = 1.0f, kPullAgain = 1.2f;                       // the one who pulls
+    constexpr float kPullHard = 0.25f, kPullStunTry = 0.6f, kPullBlock = 1.5f, kPullStun = 3.0f;    // the one who was held
+    // (dx, dy, dz) = we minus the enemy, forward = (sin yaw, cos yaw): behind him and looking at him. NaN = no
+    inline bool CanPull(float dx, float dy, float dz, float foeYaw, float myYaw)
+    {
+        const float r = std::sqrt(dx * dx + dz * dz);
+        return r <= kPullRange && std::fabs(dy) <= kPullHeight && std::sin(foeYaw) * dx + std::cos(foeYaw) * dz <= 0.0f
+            && std::sin(myYaw) * dx + std::cos(myYaw) * dz <= -0.7f * r;
+    }
+    // the game's own rescue: as near and as straight behind him as its companions have to be (1.6 m, 55 degrees)
+    inline bool CanSave(float dx, float dz, float foeYaw)
+    {
+        const float r = std::sqrt(dx * dx + dz * dz);
+        return r <= 1.6f && -(std::sin(foeYaw) * dx + std::cos(foeYaw) * dz) >= 0.5736f * r;
+    }
 
     // One hit on our player. Down: nothing hurts or finishes him, only the clock ends it. Up: a grab and a finisher (kill) stay a death as the game
     // plays it. Catch: the engine applies the hit with all its own rules (armor, scales, survive with one health) and only its

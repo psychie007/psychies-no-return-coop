@@ -41,7 +41,6 @@ namespace coop {
     bool InNoReturn();
     bool RunIsCoop();                // host, or guest that took START; false = our own run / Story while in a friend's lobby
     bool InNoReturnHub();
-    void ShowBombWarning(uintptr_t bomb);   // the game's own warning icon over a bomb of the bombs-on-death card
     bool ScoreScreenPose();   // our game holds us and our companion in the bind pose, hidden: nothing to stream
 
     // The shared run's seed and difficulty. Seed 0 is stored as 1 (0 means "no coop seed"

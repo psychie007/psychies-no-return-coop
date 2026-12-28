@@ -528,6 +528,7 @@ constexpr uint8_t kCoopStatusStunned = 0x02;
 constexpr uint8_t kCoopStatusRequest = 0x80;
 constexpr uint8_t kCoopStatusArmed = 0x08;   // client to host only: an enemy the client runs has its weapon in its hand (the host's own say it in the position packets)
 constexpr uint8_t kCoopStatusReacting = 0x10;   // client to host only: a full-body hit reaction plays on an enemy the client runs (ReactHold)
+constexpr uint8_t kCoopStatusPull = 0x20;   // only with kCoopStatusRequest: the sender pulls this enemy off the player it holds
 constexpr uint8_t kCoopStatusFlashlight = 0x04;   // the enemy's flashlight is on (g_FlashlightTable exe+40D7910 entry +0x10 bit1)
 // the owner's flashlight on our copy. have = -1 no light on the copy, 0 off, 1 on; spawnedBefore = we already sent
 // 'spawn-flashlight to it. Returns kEnemyLight* (send-event 'spawn-flashlight / 'turn-on-flashlight / 'turn-off-flashlight).

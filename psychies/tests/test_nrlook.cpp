@@ -639,7 +639,7 @@ static void B47Rules()
 static void BackpackRules()
 {
     using namespace coop::backpack;
-    CHECK(kProtocolVersion == 95);
+    CHECK(kProtocolVersion == 98);
     CHECK(kCoopBackpackHeader == 48 && sizeof(CoopBackpackEvent) == 176 && sizeof(CoopBackpackEvent) <= 200);
     CHECK(offsetof(CoopBackpackEvent, lookKind) == 1 && offsetof(CoopBackpackEvent, cmdCount) == 2 && offsetof(CoopBackpackEvent, bpSkelId) == 8);
     CHECK(offsetof(CoopBackpackEvent, seq) == 4 && sizeof(CoopBackpackEvent::seq) == 2);
@@ -950,7 +950,7 @@ static void B414BackpackPose()
     CHECK(CoopBackpackPoseWireSize(-5) == 24);
     CHECK(sizeof(NetPacketHeader) + CoopBackpackPoseWireSize(kBpPoseJoints) <= kPathMtuPayload);
     CHECK(kCoopPoseJoints == 160);                                                          // CoopPose unchanged
-    CHECK(static_cast<int>(NetPacketType::CoopBackpackPose) == 18 && kProtocolVersion == 95);
+    CHECK(static_cast<int>(NetPacketType::CoopBackpackPose) == 18 && kProtocolVersion == 98);
     // a joint survives the smallest-three packing well enough to write it (unit after unpacking)
     const float in[4] = { 0.1f, -0.7f, 0.2f, 0.6782f };
     const float len = std::sqrt(in[0] * in[0] + in[1] * in[1] + in[2] * in[2] + in[3] * in[3]);
@@ -1020,7 +1020,7 @@ static void B417SfxSync()
     CHECK(!coop::IsOneShotAttachedSfx(2u, 0, snd));
     CHECK(!coop::IsOneShotAttachedSfx(2u, 3, 0));                 // no sound
     // wire
-    CHECK(kProtocolVersion == 95);
+    CHECK(kProtocolVersion == 98);
     CHECK(sizeof(CoopSfxEntry) == 25 && kCoopSfxPerEvent == 7);   // unk4
     CHECK(offsetof(CoopSfxList, items) == 1 && sizeof(CoopSfxList) == 176 && sizeof(CoopSfxList) <= 200);
     CHECK(offsetof(CoopSfxEntry, sound) == 8 && offsetof(CoopSfxEntry, joint) == 16 && offsetof(CoopSfxEntry, unk4) == 24);
@@ -1148,7 +1148,7 @@ static void B423KillDamage()
 static void B424HitZoneAndClientGrab()
 {
     // Protocol 72: CoopEnemyHitEvent layout
-    CHECK(kProtocolVersion == 95);
+    CHECK(kProtocolVersion == 98);
     CHECK(sizeof(CoopEnemyHitEvent) == 66);
 
     // Non-lethal reaction damage preserves real bullet damage for knee-drop / stagger thresholds
@@ -1278,7 +1278,7 @@ static void B426GrabBlockAndFling()
 // split-authority enemy AI ownership, bidirectional combat-pose gating, and melee weapon draw
 static void B427SplitAuthorityAndMeleeDraw()
 {
-    CHECK(kProtocolVersion == 95);
+    CHECK(kProtocolVersion == 98);
     CHECK(coop::kEnemyFlagClientOwned == 0x40);
     // Client takes AI only in a No Return encounter for living enemies with bit 6 set
     CHECK(coop::ShouldClientOwnEnemy(false, true, false, coop::kEnemyFlagClientOwned));
@@ -1297,7 +1297,7 @@ static void B427SplitAuthorityAndMeleeDraw()
 // No Return friendly AI companion sync & paired-melee look-lock protection
 static void B428CompanionSyncAndMeleeGuard()
 {
-    CHECK(kProtocolVersion == 95);
+    CHECK(kProtocolVersion == 98);
     CHECK(sizeof(CoopBuddyEvent) == 25);
     // protocol 82 companion-copy hit relay + HOLDOUT shared buddy pool, appended after the holster event
     CHECK(sizeof(CoopBuddyHurtEvent) == 25 && offsetof(CoopBuddyHurtEvent, attacker) == 4 && offsetof(CoopBuddyHurtEvent, attackKind) == 24);
@@ -1562,9 +1562,9 @@ static void B443HuntedTimer()
     CHECK(static_cast<int>(NEVT_COOP_HUNTED) == static_cast<int>(NEVT_COOP_OBJSFX) + 1);
     CHECK(coop::HuntedFollowSecs(120, 119) == -1);        // barrier head start: left alone
     CHECK(coop::HuntedFollowSecs(120, 121) == -1);
-    CHECK(coop::HuntedFollowSecs(100, 130) == 100);       // the host paused 30 s: we follow
-    CHECK(coop::HuntedFollowSecs(130, 100) == 130);       // we paused: back up to the host
-    CHECK(coop::HuntedFollowSecs(40, 38) == 40);
+    CHECK(coop::HuntedFollowSecs(100, 130) == 101);       // the host paused 30 s: we follow
+    CHECK(coop::HuntedFollowSecs(130, 100) == 129);       // we paused: back up to the host
+    CHECK(coop::HuntedFollowSecs(40, 38) == 39);
     CHECK(coop::HuntedFollowSecs(15, 40) == -1);          // never into the last 15 s (== 13 / 10 / 5 / 0 one-shots)
     CHECK(coop::HuntedFollowSecs(40, 15) == -1);
     CHECK(coop::HuntedFollowSecs(-1, 60) == -1);          // unreadable
@@ -1668,6 +1668,7 @@ static void B442EnemyStatus()
     CHECK(!coop::IsCopyHazardTick(4, 0x4C371CCAC251202Full));                   // a flamethrower hit stays a hit
     CHECK(!coop::IsCopyHazardTick(1, 0x2A3164CB4A1C95D9ull));                   // melee
     CHECK((coop::kCoopStatusRequest & (coop::kCoopStatusBurning | coop::kCoopStatusStunned)) == 0);
+    CHECK((coop::kCoopStatusPull & (coop::kCoopStatusBurning | coop::kCoopStatusStunned | coop::kCoopStatusFlashlight | coop::kCoopStatusArmed | coop::kCoopStatusReacting | coop::kCoopStatusRequest)) == 0);
     CHECK((coop::kCoopStatusReacting & (coop::kCoopStatusBurning | coop::kCoopStatusStunned | coop::kCoopStatusFlashlight | coop::kCoopStatusArmed | coop::kCoopStatusRequest)) == 0);
 }
 
@@ -1850,7 +1851,7 @@ static void B445GoreSevere()
     CHECK(coop::GoreSevereNeeded(snd, ours));
     ours[0] = 3;
     CHECK(!coop::GoreSevereNeeded(snd, ours));                         // severed here already: no second head
-    CHECK(kCoopGorePlayer != kCoopGoreRest && kProtocolVersion == 95);
+    CHECK(kCoopGorePlayer != kCoopGoreRest && kProtocolVersion == 98);
 }
 
 // traps + hazards wire event
@@ -1933,7 +1934,8 @@ static void B445TrapMineWire()
     e.op = kCoopTrapMineBoom; CHECK(CoopTrapMineOk(e));                // went off: no def needed
     e.op = kCoopTrapMineTrigger; e.rot[3] = 0.0f; CHECK(CoopTrapMineOk(e));   // no rotation needed either
     e.mineId = 0; CHECK(!CoopTrapMineOk(e));                           // 0 is never a mine
-    e.mineId = 2; e.op = 5; CHECK(!CoopTrapMineOk(e));
+    e.mineId = 2; e.op = kCoopTrapMineTaken; CHECK(CoopTrapMineOk(e));
+    e.op = 6; CHECK(!CoopTrapMineOk(e));
     e.op = kCoopTrapMinePlant; e.bullet = 0x33; CHECK(!CoopTrapMineOk(e));   // planted without a rotation
     e.rot[3] = 1.0f; e.pos[1] = std::numeric_limits<float>::infinity(); CHECK(!CoopTrapMineOk(e));
     e.pos[1] = 0.0f; e.rot[0] = std::numeric_limits<float>::quiet_NaN(); CHECK(!CoopTrapMineOk(e));
@@ -2130,7 +2132,7 @@ static void B445SharedPause()
 // partner gun skins (protocol 84): the weapon process look rides on the weapon / holster / workbench events
 static void B446WeaponSkins()
 {
-    CHECK(kProtocolVersion == 95);
+    CHECK(kProtocolVersion == 98);
     CHECK(sizeof(CoopWeaponModsEvent) == 51 && offsetof(CoopWeaponModsEvent, look) == 43);
     CHECK(sizeof(CoopHolsterModsEvent) == 53 && offsetof(CoopHolsterModsEvent, look) == 45);
     CHECK(sizeof(CoopWorkbenchEvent) == 131 && offsetof(CoopWorkbenchEvent, look) == 121 && sizeof(CoopWorkbenchEvent) <= 200);
@@ -2237,7 +2239,7 @@ static void B446StartSpot()
 {
     CHECK(sizeof(CoopStartSpotEvent) == 20 && offsetof(CoopStartSpotEvent, spawner) == 4 && offsetof(CoopStartSpotEvent, manager) == 12);
     CHECK(static_cast<int>(NEVT_COOP_STARTSPOT) == static_cast<int>(NEVT_COOP_GLASS) + 1);
-    CHECK(kProtocolVersion == 95);
+    CHECK(kProtocolVersion == 98);
     CoopStartSpotEvent e{ 2, 0x1234ull, 0x4360F62C7057591Dull };
     CHECK(CoopStartSpotOk(e));
     e.spawner = ~0ull; CHECK(!CoopStartSpotOk(e));

@@ -458,7 +458,7 @@ static void PidTracking()
 
 static void WireFraming()
 {
-    CHECK(kProtocolVersion == 95);
+    CHECK(kProtocolVersion == 98);
     CHECK(sizeof(CoopHurtEvent) == 25 && sizeof(CoopWeaponModsEvent) == 51);
     CHECK(static_cast<int>(NetPacketType::CoopPoseMap) == 17);
     CHECK(static_cast<int>(NetPacketType::CoopBackpackPose) == 18);

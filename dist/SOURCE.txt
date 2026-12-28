@@ -11,7 +11,7 @@ the mod with its build scripts, 3 is the source of the libraries linked into win
 
 1. psychies-no-return-coop-1.0-source.zip, offered next to this download
    (Nexus Mods: the Files tab. GitHub: the assets of the release).
-2. https://github.com/psychie007/psychies-no-return-coop (tag v1.0)
+2. https://github.com/psychie007/tlou2-no-return-coop (the tag of this release)
 3. The libraries, at the fixed versions the build downloads:
    safetyhook, https://github.com/cursey/safetyhook (commit 629558c64009a7291ba6ed5cfb49187086a27a47)
    Zydis v4.0.0, https://github.com/zyantific/zydis

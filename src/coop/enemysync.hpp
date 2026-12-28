@@ -114,4 +114,10 @@ namespace coop::enemies {
 
     bool BossIgcActive();                                  // a Rat King cinematic starts / plays here (game thread)
     void TickDownedIgnore(bool self, bool partner);        // every frame, true = is down: enemies leave our player / the partner's copy alone (game thread)
+    StringId64 PullTarget();                               // the enemy that holds the partner in a struggle we can end, 0 = none (game thread)
+    void AskPull(StringId64 npc, uint32_t save, float left);   // we pull it off him: the PC that runs it is asked to let him go. save, left: anim::Pull
+    // The game's own rescue the partner's PC has ready for the grab on him: its row in downed::anim::kSaves + 1, 0 = none. ap = its anchor (x, y, z,
+    // yaw); runs = it has begun there (game thread)
+    uint32_t SaveOffer(float (&ap)[4], bool& runs);
+    bool JustPulledOff();                                  // the partner has just ended the grab on us, our player is still leaving it
 }

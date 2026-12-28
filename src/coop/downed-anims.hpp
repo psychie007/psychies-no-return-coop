@@ -119,6 +119,88 @@ namespace coop::downed::anim {
             }
         return { kX[4], 0.0f, kZ[4], 0.0f };
     }
+    // Pulling an enemy off the partner: the player's half of the game's own grab of an infected from behind. Until 0.8 s he closes in by up to
+    // 1.23 m, both hands ahead, then he draws back 0.31 m; cut there, before he lifts it into a human shield.
+    constexpr Clip  kPull { "ellie-meatshield-inf-enter-bk--ellie", 0xDBB0C719CB0A5279ull, 1.700f };
+    constexpr float kPullCut = 1.2f, kPullReach = 0.5f;
+    // The start time at which the way still to go ends kPullReach before the enemy, dist away: never a shove into him. ref = the clip's apReference
+    // then, seen from the player's root.
+    inline float PullStart(float dist, Ap& ref)
+    {
+        constexpr float kX[5] = { -0.04f, -0.04f, 0.0f, 0.09f, 0.08f }, kZ[5] = { 0.38f, -0.05f, -0.42f, -0.73f, -0.85f };   // at 0 / 0.2 / 0.4 / 0.6 / 0.8 s
+        const float z = std::clamp(dist - kPullReach + kZ[4], kZ[4], kZ[0]);
+        int i = 1;
+        while (i < 4 && z < kZ[i]) ++i;
+        const float f = (kZ[i - 1] - z) / (kZ[i - 1] - kZ[i]);
+        ref = { kX[i - 1] + (kX[i] - kX[i - 1]) * f, 0.0f, z, 3.02f };
+        return 0.2f * (static_cast<float>(i - 1) + f);
+    }
+    // THE GAME'S OWN RESCUE (its module buddy-melee-struggle-saves): what its companions do when an enemy holds the player. First the rescuer alone
+    // steps in (intro). Then, in one frame, two melee moves start on the PC of the held player: `foe` moves the rescuer (there his copy) and the
+    // enemy, `victim` the held player. The rescuer's own PC plays main on him. loop = the struggle it belongs to.
+    // loseS: from then on the struggle drains the held player to death. foeS: the enemy's half is over, one frame later the script goes on by itself.
+    // wall: anchored where the held player's own move is, else where the enemy stands.
+    struct Save { uint64_t loop, foe, victim; float loseS, foeS; bool wall; Clip intro, main, held, enemy; };
+    constexpr Save kSaves[] = {
+        { 0x5338DE5A78A316A6ull, 0xCE6E21BF9653A3C0ull, 0xD89DA21B396C586Eull, 4.333f, 1.633f, false,   // infected
+          { "buddy-m-1hblade-saves-ellie-inf-open-struggle-intro--buddy-m", 0xA342451E31BC8E5Aull, 0.500f },
+          { "buddy-m-1hblade-saves-ellie-inf-open-struggle--buddy-m", 0xE3D3DE040915936Bull, 1.900f },
+          { "buddy-m-1hblade-saves-ellie-inf-open-struggle--ellie", 0xF7973BC3A1CAC68Cull, 1.667f },
+          { "buddy-m-1hblade-saves-ellie-inf-open-struggle--inf-f", 0x435A2C69EB17AD71ull, 2.067f } },
+        { 0x76883CBCE76CE9DBull, 0xD2287CDBC5A2A190ull, 0xDCACA748A1B1B4FEull, 5.000f, 1.900f, true,   // infected, against a wall
+          { "buddy-m-1hblade-saves-ellie-inf-wall-struggle-intro--buddy-m", 0x1CB99FD03C3ED922ull, 0.400f },
+          { "buddy-m-1hblade-saves-ellie-inf-wall-struggle--buddy-m", 0xDFC2694C721AD033ull, 2.100f },
+          { "buddy-m-1hblade-saves-ellie-inf-wall-struggle--ellie", 0x2A90C90604308F74ull, 2.267f },
+          { "buddy-m-1hblade-saves-ellie-inf-wall-struggle--inf-f", 0x1ECE1A247E2D2F19ull, 2.600f } },
+        { 0xBC155CDD0BD80EABull, 0xAFDC42190DA9A545ull, 0xC66A9D6EF4F1B9ADull, 4.667f, 1.800f, false,   // bare hands
+          { "buddy-m-1hblade-saves-ellie-npc-fist-open-struggle-intro--buddy-m", 0x7381C5B2B6F2E055ull, 0.500f },
+          { "buddy-m-1hblade-saves-ellie-npc-fist-open-struggle--buddy-m", 0x30E5D85A7C24329Cull, 1.667f },
+          { "buddy-m-1hblade-saves-ellie-npc-fist-open-struggle--ellie", 0xEADFD331A9A2FB07ull, 1.667f },
+          { "buddy-m-1hblade-saves-ellie-npc-fist-open-struggle--npc-f", 0x7E04799D79BB76EEull, 2.000f } },
+        { 0xA4E5036D7CFABF98ull, 0x6EED5216C5B69815ull, 0xA4BC13940E16137Dull, 4.667f, 2.300f, true,   // bare hands, wall
+          { "buddy-m-1hblade-saves-ellie-npc-fist-wall-struggle-intro--buddy-m", 0x20FE5267F57A9601ull, 0.600f },
+          { "buddy-m-1hblade-saves-ellie-npc-fist-wall-struggle--buddy-m", 0x9AB4374DF79FC7F8ull, 2.067f },
+          { "buddy-m-1hblade-saves-ellie-npc-fist-wall-struggle--ellie", 0x205CB67F0006CB7Bull, 2.400f },
+          { "buddy-m-1hblade-saves-ellie-npc-fist-wall-struggle--npc-f", 0xC6D5C4AA6E5A2C8Aull, 2.567f } },
+        { 0xE24DBBAE20025671ull, 0x31C7D2E3790869EDull, 0x54AAF9C68531E6C5ull, 4.667f, 1.800f, false,   // a club
+          { "buddy-m-1hblade-saves-ellie-npc-1hblunt-open-struggle-intro--buddy-m", 0xD258ADD9F67E8491ull, 0.500f },
+          { "buddy-m-1hblade-saves-ellie-npc-1hblunt-open-struggle--buddy-m", 0x6BB1C28092133888ull, 1.667f },
+          { "buddy-m-1hblade-saves-ellie-npc-1hblunt-open-struggle--ellie", 0xA1428F4E7B7A5D8Bull, 1.667f },
+          { "buddy-m-1hblade-saves-ellie-npc-1hblunt-open-struggle--npc-f", 0x46369E84AFCAD37Aull, 2.000f } },
+        { 0x11BB90CCD286864Eull, 0x899B1D434C4D303Dull, 0x6E3C489FED433855ull, 4.000f, 2.300f, true,   // a club, wall
+          { "buddy-m-1hblade-saves-ellie-npc-1hblunt-wall-struggle-intro--buddy-m", 0x3924D97872F579EDull, 0.600f },
+          { "buddy-m-1hblade-saves-ellie-npc-1hblunt-wall-struggle--buddy-m", 0x22DB750A91FD3D94ull, 2.067f },
+          { "buddy-m-1hblade-saves-ellie-npc-1hblunt-wall-struggle--ellie", 0xA92D19B2BA00317Full, 2.400f },
+          { "buddy-m-1hblade-saves-ellie-npc-1hblunt-wall-struggle--npc-f", 0x1597602F6D4A1516ull, 2.567f } },
+        { 0xBB9D0C127D1ACAFAull, 0x77F38699840FEAEEull, 0x4271D2667E24F790ull, 4.267f, 1.800f, true,   // bare hands, over low cover
+          { "buddy-m-fist-saves-ellie-npc-fist-lowcover-struggle-intro--buddy-m", 0x957EC0A0FF64AE03ull, 0.500f },
+          { "buddy-m-fist-saves-ellie-npc-fist-lowcover-struggle--buddy-m", 0xC978C1D8C2202426ull, 2.033f },
+          { "buddy-m-fist-saves-ellie-npc-fist-lowcover-struggle--ellie", 0xCCF115AA585775CDull, 1.967f },
+          { "buddy-m-fist-saves-ellie-npc-fist-lowcover-struggle--npc-f", 0xFDF7331E44896DB0ull, 2.167f } },
+        { 0xC71B1AFECD01364Bull, 0x66211FBF84E33EC4ull, 0x0394E93FBA3A3EB2ull, 4.000f, 1.800f, true,   // a club, over low cover
+          { "buddy-m-fist-saves-ellie-npc-1hblunt-lowcover-struggle-intro--buddy-m", 0x8D17EFAF5804A169ull, 0.500f },
+          { "buddy-m-fist-saves-ellie-npc-1hblunt-lowcover-struggle--buddy-m", 0x9F80F4F229247E80ull, 2.033f },
+          { "buddy-m-fist-saves-ellie-npc-1hblunt-lowcover-struggle--ellie", 0x5C5B1BF0A839A643ull, 1.967f },
+          { "buddy-m-fist-saves-ellie-npc-1hblunt-lowcover-struggle--npc-f", 0xD898891AD1FA0E62ull, 2.167f } },
+    };
+    constexpr int kSaveNum = static_cast<int>(sizeof kSaves / sizeof kSaves[0]);
+    // what No Return loads only when a companion of that kind is there; the Abby ones are what the game takes instead on some characters
+    constexpr const char* kSavePaks[] = { "anim-melee-buddy-m-1hblade-ellie-t2", "anim-melee-buddy-m-1hblade-abby-t2", "anim-melee-buddy-m-shared-t2" };
+    constexpr float kSaveLead = 0.1f;      // main begins this long before the intro's end: an ended clip would let him stand up in the blend
+    constexpr float kSaveEnd = 0.35f;      // main is blended out this long before its end
+    constexpr float kSaveLook = 0.6f;      // main has run this long and his PC still doesn't say that the rescue runs: it doesn't
+    constexpr float kSaveSpare = 0.3f;     // the other halves start at least this long before loseS
+    constexpr int   kSaveHealth = 30;      // what the wait can cost him: up to 8.5 a second and single hits of 7
+    // behind the joints of a grab's pose packet: the anchor (x, y, z, yaw) and a word: row + 1, and whether it runs
+    constexpr int      kSaveWords = 5;
+    constexpr uint32_t kSaveRuns = 0x100;
+    inline int SaveRow(uint64_t loop) { for (int i = 0; i < kSaveNum; ++i) if (loop && kSaves[i].loop == loop) return i; return -1; }
+    // How long the held player's PC waits: until the intro (introLeft from the press on) is over on the other PC. The request was half a ping under way.
+    inline float SaveWait(const Save& s, float introLeft, int pingMs)
+    {
+        const float left = introLeft > 0.0f ? (std::min)(introLeft, s.intro.secs) : 0.0f;   // NaN: 0
+        return (std::max)(0.0f, left - static_cast<float>((std::max)(pingMs, 0)) * 0.0005f);
+    }
     // Walk: how far the ap turns off his yaw so that the walk-in begins at us. `need` would put it right there, but on a lying body the helper
     // must end at one of his sides (0 or 180 deg), not on his head or legs: at most 35 deg off a side, the blend-in takes the rest of the way.
     inline float SideTurn(float need)

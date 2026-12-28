@@ -25,7 +25,7 @@ Libraries
 
 Free software under the GNU GPL v3, no warranty. You may share and change it
 under that licence (LICENSE).
-Source code: https://github.com/psychie007/psychies-no-return-coop
+Source code: https://github.com/psychie007/tlou2-no-return-coop
 
 Unofficial fan project. Not affiliated with or endorsed by
 Naughty Dog or Sony Interactive Entertainment.

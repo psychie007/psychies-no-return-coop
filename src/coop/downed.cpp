@@ -8,6 +8,7 @@
 #include "coop/downed.hpp"
 #include "coop/callouts.hpp"
 #include "coop/coop.hpp"
+#include "coop/downed-anims.hpp"            // YawOf
 #include "coop/enemysync.hpp"
 #include "coop/lobbylink.hpp"
 #include "coop/nrdeath.hpp"
@@ -47,7 +48,8 @@ namespace coop::downed {
         State    g_was = State::Up;                 // what the engine was last set to
         bool     g_here = false, g_in = false;      // in an encounter's level / the encounter runs
         bool     g_canStart = false, g_motion = false, g_floor = false;
-        StringId64 g_copy = 0;
+        StringId64 g_copy = 0, g_canPull = 0;
+        float    g_pullWait = 0.0f;                 // our pull still plays
         std::atomic<State> g_hisSeen{ State::Up };  // PartnerState(), any thread
         uint8_t  g_hisNumber = 0;
         State    g_hisWas = State::Away;
@@ -89,7 +91,7 @@ namespace coop::downed {
             coop::enemies::TickDownedIgnore(false, false);
             g_victim.NewEncounter();
             g_reviver = {}; g_partner = {}; g_retry = {}; g_rules = {};
-            g_was = State::Up; g_hisWas = State::Away; g_copy = 0;
+            g_was = State::Up; g_hisWas = State::Away; g_copy = g_canPull = 0; g_pullWait = 0.0f;
             g_here = g_in = g_canStart = g_motion = false;
             g_hook.canDown = g_hook.grab = g_hook.hurt = false;
             g_hook.state = State::Up;
@@ -155,6 +157,24 @@ namespace coop::downed {
             anim::TickDown(dt, g_victim.Held(g_partner) ? g_partner.s.progress / 100.0f : 0.0f);
         }
 
+        // he is in a grab he can still win and we stand behind that enemy: one press pulls it off him
+        void TickPull(float dt, bool canAct)
+        {
+            g_pullWait = (std::max)(0.0f, g_pullWait - dt);
+            g_canPull = 0;
+            const StringId64 foe = canAct && !g_motion && g_pullWait <= 0.0f && !anim::Busy() ? coop::enemies::PullTarget() : 0;
+            if (!foe) return;
+            const Transform e = LOCATOR::GET_TRANSFORM(foe), me = LOCATOR::GET_TRANSFORM(kPlayer);
+            const auto yaw = [](const Transform& t) { return anim::YawOf(t.Rotation.x, t.Rotation.y, t.Rotation.z, t.Rotation.w); };
+            const float dx = me.Position.x - e.Position.x, dz = me.Position.z - e.Position.z;
+            if (!CanPull(dx, me.Position.y - e.Position.y, dz, yaw(e), yaw(me))) return;
+            if (!ui::PullPressed()) { g_canPull = foe; return; }
+            float left = 0.0f;
+            const uint32_t save = anim::Pull(foe, CanSave(dx, dz, yaw(e)), left);
+            coop::enemies::AskPull(foe, save, left);
+            g_pullWait = kPullAgain;
+        }
+
         void TickHold()
         {
             const bool holding = g_reviver.number && !g_reviver.done;
@@ -213,6 +233,12 @@ namespace coop::downed {
     bool  Reviving() { return g_motion; }
     bool  CanStartRevive() { return g_canStart; }
     StringId64 PartnerCopy() { return g_copy; }
+    StringId64 PullPrompt() { return g_canPull; }
+    uint64_t EnemyMoveFlags()
+    {
+        const uint64_t atk = DC::Call<"character-in-melee-attack-as-defender?">(kPlayer) == 1 ? DC::Call<"get-current-melee-attack">(kPlayer) : 0;
+        return DC::BoolResult(atk) ? Rd<uint64_t>(static_cast<uintptr_t>(atk) + 0x60) : 0;
+    }
     CoopDownState LocalState() { return Fill(g_in, g_victim, g_reviver); }
 
     void Tick(float dt)
@@ -246,17 +272,16 @@ namespace coop::downed {
             if (!won && !cinematic) g_victim.GoDown(g_rules);
             else { g_hook.state = State::Up; ReviveHealth(); }                           // it began in the very frame of the hit: no fall
         }
-        // an enemy's grab or finisher on us: while we stand, a melee hit in it is a real death
-        const bool defends = DC::Call<"character-in-melee-attack-as-defender?">(kPlayer) == 1;
-        const uint64_t atk = defends ? DC::Call<"get-current-melee-attack">(kPlayer) : 0;
-        const bool grab = KillMove(DC::BoolResult(atk) ? Rd<uint64_t>(static_cast<uintptr_t>(atk) + 0x60) : 0);
+        // an enemy's grab or finisher on us: while we stand, a melee hit in it is a real death. Not while we leave a grab the partner has ended
+        const bool grab = KillMove(EnemyMoveFlags()) && !coop::enemies::JustPulledOff();
         const bool hurt = g_hook.hurt.exchange(false);
 
         const bool canAct = g_in && g_victim.state == State::Up && !dead && !over && !cinematic && DC::Call<"character-in-melee-attack?">(kPlayer) != 1;
         const float dist = DistTo(g_copy);
         g_reviver.Tick(dt, g_partner, canAct, dist, ui::ReviveHeld(), hurt);
         g_canStart = g_reviver.CanStart(g_partner, canAct, dist);
-        if (g_canStart || g_reviver.number) DC::Call<"disable-interactable-system">();   // the same button would start a safe or pick up a gun beside him
+        TickPull(dt, canAct);
+        if (g_canStart || g_reviver.number || g_canPull || g_pullWait > 0.0f || anim::Busy()) DC::Call<"disable-interactable-system">();   // the same button would start a safe or pick up a gun beside him
 
         Act act = g_victim.Tick(dt, Now{ over, dead, won, cinematic }, g_partner, g_reviver);
         if (g_victim.state == State::Down && !over && ENTITY::DOES_EXIST(kTlEnt) && DC::BoolResult(DC::Call<"get-boolean">(kTlFailed, kTlEnt)))
