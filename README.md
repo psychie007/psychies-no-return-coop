@@ -13,8 +13,7 @@ contributors. This mod is not Twelve Weeks or TLOU2 Campaign Co-op, and it is no
 Unofficial fan project, not affiliated with or endorsed by Naughty Dog or Sony Interactive Entertainment. "The Last
 of Us" is a trademark of its owner. You need your own copy of the game on Steam. No game files are included.
 
-Most of the code was written with AI coding tools, directed by Psych, who play-tested earlier builds with a friend. The
-newest parts have had only one session with two players so far.
+Most of the code was written with AI coding tools
 
 > The source here is **build 13**. The download on the releases page is still **build 10**: it does not have the grab
 > rescue or the newest fixes yet. Two people have not played build 13 together so far. What is new:
