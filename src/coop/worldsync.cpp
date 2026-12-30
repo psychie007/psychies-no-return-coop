@@ -424,9 +424,9 @@ namespace coop::world {
             hit[0x44] = 0xFF;                                          // no attacker faction (+0x40 stays 0)
             alignas(16) uintptr_t ctx[3] = {};
             uint8_t ok = 0;
-            t_ourGlass = true;
             __try {
                 GameFn<void(__fastcall*)(uint8_t)>(kRvaPhysLock)(1);
+                t_ourGlass = true;                             // after the lock: waiting for it can move us to another thread
                 __try {
                     GameFn<uintptr_t(__fastcall*)(uintptr_t*, uintptr_t)>(kRvaBreakCtxInit)(ctx, body);
                     ok = static_cast<uint8_t>(g_hkBodyBreak.call<uintptr_t>(reinterpret_cast<uintptr_t>(ctx), reinterpret_cast<uintptr_t>(hit)));
@@ -794,9 +794,9 @@ namespace coop::world {
             DC::Call<"set-animation-phase">(a.obj, ph, 0ull, a.anim);
             g_objMirror[a.obj] = { a.anim, a.seq, g_clock };
             // SHARED LOOT: a drawer / cabinet the partner searched is searched for both. Ours looked open but kept its prompt and
-            // rolled a second content. 'reset = the partner was hit before it opened (ss-openable-* melee-abort): usable again.
+            // rolled a second content. 'reset / 'idle = the partner was hit before it opened (ss-openable-* melee-abort): usable again.
             if ((a.flags & kCoopWorldObjFinal) && coop::link::SharedLoot() && DC::Call<"process-get-type">(a.obj) == SID("OpenableObject")) {
-                if (a.anim == SID("reset")) DC::Call<"interactable-enable">(a.obj);
+                if (a.anim == SID("reset") || a.anim == SID("idle")) DC::Call<"interactable-enable">(a.obj);
                 else DC::Call<"interactable-disable">(a.obj);
             }
         }
@@ -872,6 +872,11 @@ namespace coop::world {
                 if (std::fabs(ph - t.lastPhase) > 0.002f) t.stillSince = g_clock;
                 t.lastPhase = ph;
                 const bool done = !alive || ph >= 0.995f || g_clock - t.stillSince >= 0.5f || g_clock - t.started >= 20.0f;
+                if (t.anim == SID("open") && ph <= 0.002f) {   // a cabinet held shut while the player steps up to it: the real clip comes as its own
+                    if (done) g_tracks.erase(g_tracks.begin() + static_cast<ptrdiff_t>(i));
+                    else ++i;
+                    continue;
+                }
                 CoopWorldObjAnim a{};
                 a.obj = t.obj; a.anim = t.anim; a.phase = ph; a.seq = t.seq; a.revision = ++t.revision;
                 if (done) {
@@ -1278,8 +1283,12 @@ namespace coop::world {
 
     void NoteDoorOpened(const DoorOpenEvent& e)
     {
-        if (!net::session::IsHost() || !e.doorSid) return;
+        if (!e.doorSid) return;
         std::lock_guard<std::mutex> lk(g_reqLock);   // called from hk_DoorOpen
+        if (!net::session::IsHost()) {               // open here already (TickDoorOpeners): the host's list must not start it again
+            if (g_doorReq.size() < 16) g_doorReq.push_back({ e.doorSid, SID("player") });
+            return;
+        }
         for (const DoorOpenEvent& d : g_doors) if (d.doorSid == e.doorSid) return;
         if (g_doors.size() < 512) g_doors.push_back(e);
     }

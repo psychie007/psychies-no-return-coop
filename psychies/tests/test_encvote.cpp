@@ -44,6 +44,15 @@ static void ChangedVoteTests()
     CHECK(!m.ShouldRelease(18300));
 
     Machine online;
+    {   // both switch to the other's card at the same moment, 200 ms one way: nobody starts on the partner's old pick
+        coop::encvote::Machine m2;
+        m2.OnLocalVote(1000, school, 8, 3, 11, 12);
+        m2.OnPeerVote(1100, true, 7, 3, 21, 22);
+        CHECK(m2.OnLocalVote(2000, hospital, 7, 3, 21, 22, 500));
+        CHECK(!m2.ShouldRelease(2199));
+        m2.OnPeerVote(2200, true, 8, 3, 11, 12);
+        CHECK(!m2.ShouldRelease(2600));
+    }
     CHECK(online.OnLocalVote(1000, school, 8, 3, 11, 12));
     CHECK(online.OnLocalVote(2000, hospital, 7, 3, 21, 22));
     CHECK(!online.peer.active && CardMark(online, 8, false) == Mark::None);
@@ -478,9 +487,9 @@ static void LabelTests()
 
     char out[96];
     FormatCardLabel(out, sizeof(out), 2, Fnv("capitol-hill"), 1, Fnv("lev"));
-    CHECK(std::strcmp(out, "HUNTED - Capitol Hill - with Lev") == 0);
+    CHECK(std::strcmp(out, "HUNTED - Gas Station - with Lev") == 0);
     FormatCardLabel(out, sizeof(out), 2, Fnv("capitol-hill"), 1, Fnv("lev"), false, true);
-    CHECK(std::strcmp(out, "HUNTED - Capitol Hill") == 0);
+    CHECK(std::strcmp(out, "HUNTED - Gas Station") == 0);
     FormatCardLabel(out, sizeof(out), 2, Fnv("capitol-hill"), 1, Fnv("lev"), true, true);
     CHECK(std::strcmp(out, "MYSTERY") == 0);
     FormatCardLabel(out, sizeof(out), 0, Fnv("brewery"), 0, 0);
@@ -522,11 +531,15 @@ static void LabelTests()
     CHECK(std::strcmp(out, "Card #1") == 0);
     // the board's own names, and maps found in the solo log.
     CHECK(Fnv("motel") == 0x15009392F1601A0Aull);
+    for (const uint64_t id : { 0x9F3CF99CC8DE6390ull, 0xB7F74ABF576ADC63ull, 0xE4673501293E5E42ull, Fnv("ski-restaurant"), Fnv("forest"), Fnv("overpass"),
+             Fnv("train-station"), Fnv("infected-corridor"), Fnv("med-rooftop") }) CHECK(MapSlug(id));
+    FormatCardLabel(out, sizeof(out), 4, 0xE4673501293E5E42ull, 1, 0);
+    CHECK(std::strcmp(out, "HUNTED - Office 2F") == 0);
     CHECK(Fnv("bloater-king") == 0x39841A5893E6338Eull);
     FormatCardLabel(out, sizeof(out), 0, 0x3DEE6CB26FC774FFull, 0, 0);   // "shipyard" id from the log
     CHECK(std::strcmp(out, "ASSAULT - Shipping Yard") == 0);
     FormatCardLabel(out, sizeof(out), 13, Fnv("bloater-king"), 4, 0);
-    CHECK(std::strcmp(out, "BOSS - Bloater King") == 0);
+    CHECK(std::strcmp(out, "BOSS - Garage Bloater") == 0);
     char tag[64];
     FormatVoteTag(tag, sizeof(tag), "ASSAULT - Shipping Yard", false);
     CHECK(std::strcmp(tag, "ASSAULT - Shipping Yard 1/2") == 0);

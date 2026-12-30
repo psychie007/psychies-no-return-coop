@@ -3,6 +3,7 @@
 #include "engine/draw.hpp"
 #include "engine/patterns.hpp"
 #include "engine/memory.hpp"
+#include "coop/combat-pose-logic.hpp"   // NarrowTextY
 #include "sid/sid.hpp"
 #include "log.hpp"
 
@@ -236,7 +237,8 @@ void DebugDrawCommon::DrawTextPrintV(float x, float y, float fontSize, uint32_t 
 	vsnprintf(buffer, sizeof(buffer), text, args);
 	va_end(args);
 
-	Text_TextPrintV(&ctx, x, y, fontSize, fontSize, defaultColor, "%s", buffer);
+	const auto* size = reinterpret_cast<const int*>(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) + 0x3614614);   // the picture's width and height, as the engine's own text code reads them
+	Text_TextPrintV(&ctx, x, coop::NarrowTextY(y, size[0], size[1]), fontSize, fontSize, defaultColor, "%s", buffer);
 }
 
 void DebugDrawCommon::DrawRectangle(float x1, float y1, float x2, float y2, unsigned int color)

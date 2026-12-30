@@ -15,8 +15,8 @@ of Us" is a trademark of its owner. You need your own copy of the game on Steam.
 
 Most of the code was written with AI coding tools
 
-> The source here is **build 13**. The download on the releases page is still **build 10**: it does not have the grab
-> rescue or the newest fixes yet. Two people have not played build 13 together so far. What is new:
+> The source here is **build 14**. The download on the releases page is still **build 10**: it does not have the grab
+> rescue or the newest fixes yet. Two people have not played build 14 together so far. What is new:
 > [CHANGELOG.md](CHANGELOG.md).
 
 ## What you get

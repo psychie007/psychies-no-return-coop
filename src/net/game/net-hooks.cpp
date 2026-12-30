@@ -631,8 +631,8 @@ namespace net::hooks {
         if (t_wlookOn && San(info) && Rd<uint64_t>(info + 0xB0) == t_wlookWeapon) Wr<uint64_t>(info + 0x50, t_wlookLook);
         return g_hkWeaponSpawnCore.unsafe_fastcall<uintptr_t>(info);
     }
-    WeaponLookScope::WeaponLookScope(uint64_t weaponId, uint64_t look) { t_wlookWeapon = weaponId; t_wlookLook = look; t_wlookOn = weaponId != 0; }
-    WeaponLookScope::~WeaponLookScope() { t_wlookOn = false; }
+    WeaponLookScope::WeaponLookScope(uint64_t weaponId, uint64_t look) : on_(&t_wlookOn) { t_wlookWeapon = weaponId; t_wlookLook = look; *on_ = weaponId != 0; }
+    WeaponLookScope::~WeaponLookScope() { *on_ = false; }   // the thread that began it: a spawn can come back on another one
 
     static SafetyHookInline g_hkNpcLegIkMode;
 
@@ -790,6 +790,15 @@ namespace net::hooks {
     // enemysync decides on the game thread whether this PC owns the thrower's AI.
     static SafetyHookInline g_hkEmitThrown;
     static SafetyHookInline g_hkEmitGrenade;
+    // exe+488C20(npc) = an enemy hit in the middle of a throw drops its live grenade. The engine names whoever hit it as the thrower.
+    static SafetyHookInline g_hkDropGrenade;
+    static thread_local uintptr_t t_dropper = 0;
+    static void __fastcall hk_DropGrenade(uintptr_t npc)
+    {
+        t_dropper = npc;
+        g_hkDropGrenade.unsafe_fastcall<void>(npc);
+        t_dropper = 0;
+    }
     static void NoteThrowCapture(uintptr_t thrower, uint64_t kind, uint64_t item, const float* from, const float* to, const float* vel)
     {
         if (!thrower || !from || !vel || !net::session::IsConnected()) return;
@@ -820,9 +829,11 @@ namespace net::hooks {
         // our copy of an enemy whose AI runs on the other PC throws no grenade of its own (held-grenade death drop; not the
         // bombs-on-death card, which has no thrower): the owner's is replayed here. All callers take 0: exe+654E3F returns it,
         // exe+488EA1 and exe+48DCE7 ignore rax.
-        if (coop::enemies::MuteCopyGrenade(thrower)) return 0;
+        const uintptr_t dropper = net::session::IsConnected() ? t_dropper : 0;
+        if (dropper && WorkerSlot(thrower) >= 0) thrower = dropper;   // the partner's copy would throw a harmless one
+        if (coop::enemies::MuteCopyGrenade(dropper ? dropper : thrower)) return 0;
         const uintptr_t proc = g_hkEmitGrenade.unsafe_fastcall<uintptr_t>(thrower, spawn, target, targetObj, a5, a6, vel, alias, a9, item, a11, a12, a13);
-        if (proc) NoteThrowCapture(thrower, kProjKindGrenade, item, spawn, target, vel);
+        if (proc) NoteThrowCapture(dropper ? dropper : thrower, kProjKindGrenade, item, spawn, target, vel);
         return proc;
     }
 
@@ -1256,7 +1267,7 @@ namespace net::hooks {
     int TakeLocalPlayerNoises(uintptr_t player, CoopNoiseEntry* out, int max)
     {
         g_noisePlayerPid.store(player && g_hkPostNoise ? Rd<uint32_t>(player + 0x94) : 0u, std::memory_order_relaxed);
-        static uint64_t s_type[8] = {}, s_ms[8] = {};      // at most one post of a type every 200 ms (a held noise is not a stream)
+        static uint64_t s_type[8] = {}, s_ms[8] = {};      // at most one post of a type every 60 ms (a held noise is not a stream; shots of an automatic gun come 80 ms apart)
         const uint64_t now = GetTickCount64();
         int n = 0;
         for (int i = 0; i < kNoiseSlots; ++i) {
@@ -1268,7 +1279,7 @@ namespace net::hooks {
             if (generation != net::session::ConnectionGeneration()) continue;
             int k = 0;
             for (int j = 1; j < 8; ++j) if (s_type[j] == t || (s_type[k] != t && s_ms[j] < s_ms[k])) k = j;   // its entry, else the oldest
-            if (s_type[k] == t && now - s_ms[k] < 200) continue;
+            if (s_type[k] == t && now - s_ms[k] < 60) continue;
             s_type[k] = t;
             s_ms[k] = now;
             if (out && n < max) out[n++] = v;
@@ -1439,6 +1450,13 @@ namespace net::hooks {
         InstallInline<g_hkEmitThrown, hk_EmitThrown>(g_base + 0x11B6ED0);
         InstallInline<g_hkEmitGrenade, hk_EmitGrenade>(g_base + 0x11AC770);
         to1log::Hook("enemy throws", g_hkEmitThrown && g_hkEmitGrenade);
+        {   // retail 1.6.0 prologue checked first
+            static const uint8_t kDropSig[16] = { 0x4C, 0x8B, 0xDC, 0x55, 0x53, 0x41, 0x56, 0x49, 0x8D, 0x6B, 0xD8, 0x48, 0x81, 0xEC, 0x10, 0x01 };
+            uint8_t have[sizeof(kDropSig)] = {};
+            if (SafeRW(g_base + 0x488C20, have, sizeof(have), false) && std::memcmp(have, kDropSig, sizeof(have)) == 0)
+                InstallInline<g_hkDropGrenade, hk_DropGrenade>(g_base + 0x488C20);
+            to1log::Hook("grenade dropped by an enemy", static_cast<bool>(g_hkDropGrenade));
+        }
         {   // partner gun skins (WeaponLookScope); retail 1.6.0 prologue checked first
             static const uint8_t kSpawnCoreSig[16] = { 0x48, 0x89, 0x5C, 0x24, 0x10, 0x57, 0x48, 0x81, 0xEC, 0x50, 0x02, 0x00, 0x00, 0x48, 0x8B, 0x05 };
             uint8_t have[sizeof(kSpawnCoreSig)] = {};

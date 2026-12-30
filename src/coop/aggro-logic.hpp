@@ -225,6 +225,7 @@ inline bool DelegationHeld(bool victim, bool melee, bool deathPose)
     return victim || melee || deathPose;
 }
 
+// A shambler's own burst (kInfBurstAttack) has no item and does not fly. The cloud of a dead one is not sent on: each copy makes its own.
 inline bool EnemyThrowMoving(uint64_t item, const float velocity[3])
 {
     if (!item || item == ~0ull) return false;
@@ -294,22 +295,6 @@ inline bool ShouldSendCoopSfxSplit(bool isHost, bool isLocalPlayer, bool isEnemy
     if (isHost && isEnemy)
         return enemySentThisSec < maxEnemyPerSec && (enemyDistSq < 0.0f || enemyDistSq <= maxEnemyDistSq);
     return false;
-}
-
-// a partner copy that replays the partner's anim lists fires their clip sounds (footsteps, foley) itself, so
-// the synced body sounds (joint != 0) would play twice. A cross-rig copy (lists dropped -> native base) is silent and
-// needs them. Weapon / backpack sounds (joint 0) are not clip effects on the copy: always played.
-inline bool ShouldPlayRemoteLocalSfx(uint64_t jointSid, bool slotReplayedRecently)
-{
-    return jointSid == 0 || !slotReplayedRecently;
-}
-
-// lastMs = the anim frame clock at the slot's last replayed list (0 = none). A stamp ahead of the clock is not trusted.
-inline bool ReplayedWithin(long nowMs, long lastMs, long windowMs)
-{
-    if (lastMs == 0) return false;
-    const long age = nowMs - lastMs;
-    return age >= 0 && age <= windowMs;
 }
 
 // normal lethal blow damage for syncing a partner's enemy kill onto the host.

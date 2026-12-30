@@ -18,7 +18,6 @@
 #include <optional>
 #include "coop/combat-pose-logic.hpp"   // EnemyRigTable / PlanCombatPoseMap
 #include "coop/backpack-logic.hpp"      // ShouldWakeBackpackProp / ShouldBlockBackpackSleep
-#include "coop/aggro-logic.hpp"        // ReplayedWithin
 #include "anim-base.hpp"       // DecideAnimBase
 #include "net-debug.hpp"
 #include "engine/gameinfo.hpp"   // GetEngineComponent
@@ -64,23 +63,15 @@ void NetTakeReplayStats(int slot, long* ok, long* fail, long* torn, long* hold, 
 // subtraction in the hook stays well-defined for ~24 days of uptime.
 volatile long g_nowMs = 0;
 
-// g_nowMs at each slot's last successfully replayed list (0 = none since attach / peer drop).
-static std::atomic<long> g_rsLastOkMs[kMaxNetPlayers]{};
 // the puppet AnimControl a mapped partner pose was last written onto (hk_PostAnim). While that same live copy
 // is still the slot's, PlanRxPose keeps the partner's last pose on it past the 1.5 s freshness (a pause / hitch stops the
 // stream); 0 on detach / peer drop (NetClearSlotReplayed) so a new copy at a reused address never inherits it.
 // ActorKey::Id(), not the address: a copy the heap moved keeps its held pose and its streamed root.
 static std::atomic<uintptr_t> g_poseHoldId[kMaxNetPlayers]{};
 static std::atomic<uintptr_t> g_poseAppliedId[kMaxNetPlayers]{}; // includes raw identical-rig poses
-bool NetSlotReplayedRecently(int slot, long windowMs)
-{
-    if (slot < 0 || slot >= kMaxNetPlayers) return false;
-    return coop::ReplayedWithin(g_nowMs, g_rsLastOkMs[slot].load(std::memory_order_relaxed), windowMs);
-}
 void NetClearSlotReplayed(int slot)
 {
     if (slot < 0 || slot >= kMaxNetPlayers) return;
-    g_rsLastOkMs[slot].store(0, std::memory_order_relaxed);
     g_poseAppliedId[slot].store(0, std::memory_order_release);
     g_poseHoldId[slot].store(0, std::memory_order_relaxed);
 }
@@ -276,7 +267,6 @@ static uintptr_t __fastcall hk_CreateAnimCmds(uintptr_t a1, uintptr_t a2, uintpt
             if (rep.rxGen == gen0) {                               // no writer lapped us -> copy is untorn
                 uintptr_t hdr = ReplayOntoNpc(a1, a2, a3, rep.rxScratch, (int)len, rxSlot);
                 _InterlockedIncrement(hdr ? &g_rsOk[rxSlot] : &g_rsFail[rxSlot]);
-                if (hdr) g_rsLastOkMs[rxSlot].store(g_nowMs, std::memory_order_relaxed);
                 if (!hdr && rep.ownRig) {
                     static volatile long s_ownReplayFails = 0;
                     if (_InterlockedIncrement(&s_ownReplayFails) <= 6)
@@ -1795,7 +1785,6 @@ static bool ApplyCombatPose(int k, uintptr_t arr, uintptr_t fg, int knownCap, ui
     const CombatFade& f = g_rxCombatFade[k];
     const float w = f.on ? posemap::FadeWeight(g_nowMs - f.ms, f.out) : 1.0f;
     if (w <= 0.0f && f.out) return false;
-    if (g_nowMs - b.stamp[1] >= 1500) { _InterlockedIncrement(&g_combatSkip[k][0]); return false; }
     static thread_local float q[kCoopPoseJoints][4];
     float t0[3];
     BlendPosePair(b, g_combatPairAlpha[k].load(std::memory_order_relaxed), q, t0);
@@ -2490,9 +2479,9 @@ void NetAnimTickEarly()
 {
     // Publish the frame clock the anim thread uses for its staleness ladder (see the
     // definition of g_nowMs above: the anim job must never make the syscall itself).
-    // QPC, 1 ms steps, same ms-since-boot epoch. GetTickCount64 moves in ~15.6 ms steps: at 100-140 fps the
+    // QPC, 1 ms steps, from the game's start (since boot it wrapped after 24.8 days of uptime; never 0, that means "no stamp"). GetTickCount64 moves in ~15.6 ms steps: at 100-140 fps the
     // pose blend (BlendAlpha) and every arrival stamp stood still every other frame, so the partner's body stepped
-    static const ULONGLONG s_tickBase = GetTickCount64() - NetAnimClockMs();
+    static constexpr ULONGLONG s_tickBase = 100000;
     _InterlockedExchange(&g_nowMs, (long)((s_tickBase + NetAnimClockMs()) & 0x7FFFFFFFull));
     if (!g_gameThreadId) g_gameThreadId = GetCurrentThreadId();
     g_frameClockMs += EngineFrameMs();

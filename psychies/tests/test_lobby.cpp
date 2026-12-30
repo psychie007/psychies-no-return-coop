@@ -121,7 +121,9 @@ static int g_pass = 0, g_fail = 0;
 static bool Noted(const char* part) { for (auto& n : coop::g_notes) if (n.find(part) != std::string::npos) return true; return false; }
 
 static float t = 0.0f;
-static void Tick(bool running = false, bool host = false) { t += 0.26f; coop::lobby::Tick(t, running, host); }   // past the 0.25 s member poll
+static coop::lobby::Accept g_accept = coop::lobby::Accept::Join;
+static coop::lobby::Accept Answer() { return g_accept; }
+static void Tick(bool running = false, bool host = false) { t += 0.26f; coop::lobby::Tick(t, running, host, Answer); }   // past the 0.25 s member poll
 static void Fresh()
 {
     coop::lobby::Leave();          // drop any state from the previous test
@@ -149,12 +151,12 @@ int main()
         Fresh();
         const uint64_t id = OpenOwnLobby();
         fake::memberAsks = 0;
-        for (int i = 0; i < 60; ++i) coop::lobby::Tick(t += 1.0f / 60.0f, false, false);
+        for (int i = 0; i < 60; ++i) coop::lobby::Tick(t += 1.0f / 60.0f, false, false, Answer);
         CHECK(fake::memberAsks >= 3 && fake::memberAsks <= 5);
-        coop::lobby::Tick(t += 0.001f, true, true);
+        coop::lobby::Tick(t += 0.001f, true, true, Answer);
         CHECK(fake::lobbies[id].data["psy_session"] == "1");
         fake::lobbies[id].members.push_back(2002);         // a friend is seen within a quarter second
-        for (int i = 0; i < 16; ++i) coop::lobby::Tick(t += 1.0f / 60.0f, true, true);
+        for (int i = 0; i < 16; ++i) coop::lobby::Tick(t += 1.0f / 60.0f, true, true, Answer);
         CHECK(coop::lobby::PartnerId() == 2002);
     }
 
@@ -229,6 +231,26 @@ int main()
         CHECK(Noted("invite window"));
     }
 
+    // Steam's servers lost our lobby: INVITE opens a new one
+    fake::lobbies.begin()->second.members.clear();
+    coop::lobby::Invite();
+    CHECK(fake::creates == 2);
+
+    // we leave while Steam still opens the lobby: it is closed as soon as it is there
+    Fresh();
+    coop::lobby::Host();
+    {
+        const uint64_t call = fake::LastCall();
+        coop::lobby::Leave();
+        const uint64_t id = fake::nextLobby++;
+        fake::lobbies[id].owner = fake::me; fake::lobbies[id].members = { fake::me };
+        net::steam::LobbyCreatedResult r{}; r.result = net::steam::kResultOk; r.lobby = id;
+        fake::Finish(call, r);
+        Tick();
+        CHECK(!fake::left.empty() && fake::left.back() == id);
+        CHECK(!coop::lobby::InLobby());
+    }
+
     // --- 6. overlay off: no lobby, a hint
     Fresh();
     fake::overlay = false;
@@ -246,6 +268,25 @@ int main()
         CHECK(!coop::lobby::InLobby());
         CHECK(Noted("Could not open"));
         CHECK(coop::lobby::StatusLine()[0] == 0);
+    }
+
+    // --- 7b. an invite accepted in the Story does nothing, one accepted while something loads waits
+    Fresh();
+    {
+        using namespace coop::lobby;
+        CHECK(AcceptInvite(true, false, false) == Accept::No && AcceptInvite(true, false, true) == Accept::No);   // Story, own No Return, also paused
+        CHECK(AcceptInvite(true, true, false) == Accept::Join && AcceptInvite(false, false, true) == Accept::Join);   // our run, main menu
+        CHECK(AcceptInvite(false, false, false) == Accept::Later && AcceptInvite(false, true, false) == Accept::Later);   // a load
+        const uint64_t lobby = fake::MakeHostLobby(2002, "psychies-nr-coop", coop::version::kPsyBuild);
+        fake::joinRequest = lobby; g_accept = Accept::Later;
+        Tick(); Tick();
+        CHECK(fake::lastJoinTarget == 0);
+        g_accept = Accept::No; Tick();                     // it was the Story that loaded
+        g_accept = Accept::Join; Tick(); Tick();           // back on the main menu: gone for good
+        CHECK(fake::lastJoinTarget == 0 && StatusLine()[0] == 0);
+        fake::joinRequest = lobby; g_accept = Accept::Later; Tick();
+        g_accept = Accept::Join; Tick();                   // it was the main menu that loaded
+        CHECK(fake::lastJoinTarget == lobby);
     }
 
     // --- 8. guest: invite accepted while running -> join -> connect cue rules
@@ -526,6 +567,10 @@ int main()
         CHECK(std::strcmp(a, "+ ABCDEFGHIJKLMNOPQ...  (HOST)") == 0);
         FormatSeats(false, "ABCDEFGHIJKLMNOPQRST", nullptr, a, sizeof(a), b, sizeof(b));   // exactly 20: kept
         CHECK(std::strcmp(a, "+ ABCDEFGHIJKLMNOPQRST  (HOST)") == 0);
+        FormatSeats(false, "a\xD0\x91\xD0\x92\xD0\x93\xD0\x94\xD0\x95\xD0\x96\xD0\x97\xD0\x98\xD0\x99\xD0\x9A", nullptr, a, sizeof(a), b, sizeof(b));
+        CHECK(std::strcmp(a, "+ a\xD0\x91\xD0\x92\xD0\x93\xD0\x94\xD0\x95\xD0\x96\xD0\x97\xD0\x98...  (HOST)") == 0);   // Cyrillic: whole letters only
+        FormatSeats(false, "\xD0\x91\xD0\x92\xD0\x93\xD0\x94\xD0\x95\xD0\x96\xD0\x97\xD0\x98\xD0\x99\xD0\x9A\xD0\x9B", nullptr, a, sizeof(a), b, sizeof(b));
+        CHECK(std::strcmp(a, "+ \xD0\x91\xD0\x92\xD0\x93\xD0\x94\xD0\x95\xD0\x96\xD0\x97\xD0\x98...  (HOST)") == 0);
         char tiny[8];                                                             // a short buffer never overflows
         FormatSeats(false, "Psych", "Friend", tiny, sizeof(tiny), b, sizeof(b));
         CHECK(std::strlen(tiny) == sizeof(tiny) - 1);

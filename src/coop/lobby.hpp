@@ -17,7 +17,16 @@ namespace coop::lobby {
 
     // Every frame, from coop::Tick. `clock` is co-op real time; the session flags describe the
     // net session (running / we host it).
-    void Tick(float clock, bool sessionRunning, bool sessionIsHost);
+    // `accept` is asked only while an accepted Steam invite waits.
+    enum class Accept { Join, Later, No };
+    void Tick(float clock, bool sessionRunning, bool sessionIsHost, Accept (*accept)());
+
+    // An invite counts in the menus and in our own mode's run. In the Story or in the game's own No Return it is dropped,
+    // and while something loads (no player, no menu page) it waits until we know where we are.
+    inline Accept AcceptInvite(bool player, bool ourRun, bool menuPage)
+    {
+        return player ? (ourRun ? Accept::Join : Accept::No) : (menuPage ? Accept::Join : Accept::Later);
+    }
 
     void Host();      // open our lobby (no-op if we already have one or are in someone else's)
     void Invite();    // Steam's invite window for our lobby; opens the lobby first if needed

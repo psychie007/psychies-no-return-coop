@@ -122,7 +122,7 @@ namespace coop::encvote {
     {
         static const char* const k[] = {
             "aquarium", "arcade", "brewery", "capitol-hill", "hardware", "hardware-store", "gondola",
-            "neighborhood", "pass", "resort", "ski-resort", "restaurant", "santa-barbara", "shipyard",
+            "ski-restaurant", "forest", "overpass", "train-station", "infected-corridor", "med-rooftop", "pass", "resort", "ski-resort", "restaurant", "santa-barbara", "shipyard",
             "supermarket", "police-station", "rat-king", "ratking", "log-camp", "logging-camp", "hotel",
             "park", "amusement-park", "water-park", "hillcrest", "downtown", "farm", "jackson", "patrol",
             "coast", "island", "seraphite-island", "theater", "theatre", "hospital", "tunnels", "marina",
@@ -135,6 +135,9 @@ namespace coop::encvote {
         if (!id) return nullptr;
         // School's retail map ID from the board capture (index 8, HUNTED).
         if (id == 0x422355F121C1C940ull) return "school";
+        if (id == 0x9F3CF99CC8DE6390ull) return "neighborhood";
+        if (id == 0xB7F74ABF576ADC63ull) return "basement";
+        if (id == 0xE4673501293E5E42ull) return "office";
         for (const char* s : k) if (Fnv(s) == id) return s;
         return nullptr;
     }
@@ -202,9 +205,15 @@ namespace coop::encvote {
             return;
         }
         char where[48], who[24] = "";
-        // The board's own names where the slug reads differently (the board says "SHIPPING YARD").
-        if (map && std::strcmp(map, "shipyard") == 0) std::snprintf(where, sizeof(where), "Shipping Yard");
-        else if (map && std::strcmp(map, "tv-station") == 0) std::snprintf(where, sizeof(where), "TV Station");
+        // The board's own names where the slug reads differently (from the game's English text).
+        static const char* const kBoard[][2] = {
+            { "shipyard", "Shipping Yard" }, { "tv-station", "TV Station" }, { "neighborhood", "Houses" }, { "basement", "Office 1F" },
+            { "office", "Office 2F" }, { "med-rooftop", "Overlook" }, { "ski-restaurant", "Restaurant" }, { "train-station", "State Street" },
+            { "infected-corridor", "Nest" }, { "capitol-hill", "Gas Station" }, { "motel", "Motel Lobby" }, { "hardware", "Hardware Store" },
+            { "gondola", "Gondola Station" }, { "subway", "Subway Station" }, { "street-patrol", "Streets" }, { "bloater-king", "Garage Bloater" } };
+        const char* board = nullptr;
+        for (const auto& b : kBoard) if (map && std::strcmp(map, b[0]) == 0) board = b[1];
+        if (board) std::snprintf(where, sizeof(where), "%s", board);
         else if (map) TitleCase(where, sizeof(where), map);
         else std::snprintf(where, sizeof(where), "Card #%d", index + 1);
         // a peer vote carries the card, never their per-player companion.
@@ -328,7 +337,7 @@ namespace coop::encvote {
         // localJustSet: this PC's vote is the one that just changed. That PC waits
         // out the flush. A peer packet that completes a match we were already
         // holding does not.
-        void ArmIfMatched(uint64_t nowMs, bool localJustSet)
+        void ArmIfMatched(uint64_t nowMs, bool localJustSet, uint64_t flushMs = kFlushDelayMs)
         {
             if (!Matched()) {
                 Disarm();
@@ -336,14 +345,14 @@ namespace coop::encvote {
             }
             if (inFlight || releaseArmed) return;
             releaseArmed = true;
-            releaseAtMs = localJustSet ? nowMs + kFlushDelayMs : nowMs;
+            releaseAtMs = localJustSet ? nowMs + flushMs : nowMs;
         }
 
         // True when this delivery is a new vote. False when it is the same 16-byte
         // arg0 again inside the dedup window: the caller still holds the event,
         // and the stored vote does not change.
         bool OnLocalVote(uint64_t nowMs, const uint8_t arg0[16], int32_t card, int32_t depth,
-                         uint64_t node, uint64_t sub)
+                         uint64_t node, uint64_t sub, uint64_t flushMs = kFlushDelayMs)   // SettleMs: a change the partner made at the same moment still arrives
         {
             if (failOpen) return false;
             if (haveArg && nowMs < lastArgMs + kDedupMs && std::memcmp(lastArg, arg0, 16) == 0)
@@ -358,7 +367,7 @@ namespace coop::encvote {
             local.sub = sub;
             UpdateFirst();
             Disarm();
-            ArmIfMatched(nowMs, true);
+            ArmIfMatched(nowMs, true, flushMs);
             return true;
         }
 

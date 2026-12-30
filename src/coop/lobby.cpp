@@ -29,7 +29,9 @@ namespace coop::lobby {
         uint64_t g_lobby = 0;          // the lobby we are in (Hosting / Member)
         uint64_t g_call = 0;           // pending CreateLobby / JoinLobby call
         uint64_t g_joining = 0;        // the lobby we join or are in as a member
+        uint64_t g_accepted = 0;       // a Steam invite accepted here, not joined yet
         uint64_t g_dropped = 0;        // a join we gave up before Steam answered: that lobby is left when it does
+        uint64_t g_droppedCreate = 0;  // the same for a lobby of ours that Steam was still opening
         uint64_t g_host = 0;           // lobby owner while we are a member
         uint64_t g_partner = 0;        // the other member, for messages
         int      g_members = 0;
@@ -105,6 +107,7 @@ namespace coop::lobby {
                 else if (g_validateLobby) net::steam::LeaveLobby(g_validateLobby);
             }
             if (g_state == State::Joining) g_dropped = g_call;
+            if (g_state == State::Creating) g_droppedCreate = g_call;
             Reset();
             ClosePeerSession(leavingPeer);
             if (g_sessionRunning) g_leaveSessionCue = true;   // coop ends our own session first
@@ -278,7 +281,7 @@ namespace coop::lobby {
         }
     }
 
-    void Tick(float clock, bool sessionRunning, bool sessionIsHost)
+    void Tick(float clock, bool sessionRunning, bool sessionIsHost, Accept (*accept)())
     {
         g_clock = clock;
         g_sessionRunning = sessionRunning;
@@ -288,15 +291,25 @@ namespace coop::lobby {
             g_launchChecked = true;
             if (const uint64_t l = net::steam::LaunchLobby()) Join(l);
         }
-        if (const uint64_t l = net::steam::TakeJoinRequest()) {
-            TO1_LOG("[lobby] a Steam invite was accepted\n");
-            Join(l);
+        if (const uint64_t l = net::steam::TakeJoinRequest()) g_accepted = l;
+        if (const Accept a = g_accepted ? accept() : Accept::Later; a != Accept::Later) {
+            const uint64_t l = g_accepted;
+            g_accepted = 0;
+            TO1_LOG("[lobby] a Steam invite was accepted%s\n", a == Accept::Join ? "" : " outside our mode: ignored");
+            if (a == Accept::Join) Join(l);
         }
         if (g_dropped) {
             net::steam::LobbyEnterResult r{};
             if (const int s = net::steam::PollCall(g_dropped, &r, sizeof(r), net::steam::kCbLobbyEnter)) {
                 g_dropped = 0;
                 if (s > 0 && r.response == net::steam::kEnterSuccess && r.lobby && r.lobby != g_joining) net::steam::LeaveLobby(r.lobby);
+            }
+        }
+        if (g_droppedCreate) {
+            net::steam::LobbyCreatedResult r{};
+            if (const int s = net::steam::PollCall(g_droppedCreate, &r, sizeof(r), net::steam::kCbLobbyCreated)) {
+                g_droppedCreate = 0;
+                if (s > 0 && r.result == net::steam::kResultOk && r.lobby) net::steam::LeaveLobby(r.lobby);
             }
         }
 
@@ -333,6 +346,10 @@ namespace coop::lobby {
             Say("Turn on the Steam overlay to invite (Steam > Settings > In game)");
             return;
         }
+        if (g_state == State::Hosting && net::steam::LobbyMemberCount(g_lobby) < 1) {   // Steam's servers lost our lobby: a new one
+            net::steam::LeaveLobby(g_lobby);
+            Reset();
+        }
         switch (g_state) {
         case State::Hosting:
             if (g_members >= kMaxMembers) { Say("Your lobby is full"); return; }
@@ -360,6 +377,7 @@ namespace coop::lobby {
         if (lobby) net::steam::LeaveLobby(lobby);
         TO1_LOG("[lobby] we left\n");
         if (g_state == State::Joining) g_dropped = g_call;
+        if (g_state == State::Creating) g_droppedCreate = g_call;
         Reset();
         ClosePeerSession(peer);
         coop::Notify("Left the lobby");

@@ -2360,6 +2360,7 @@ namespace coop::enemies {
             bool countsWaves = true;           // int 72E01BEEBCB61949 counts the waves (HOLDOUT: 1 once its wave runs)
             StringId64 escape = 0, door = 0;   // hard assault: escape countdown state, and the exit door state before it
         };
+        constexpr StringId64 kSgSecs   = 0x63BC094B91169DCCull;   // CAPTURE: int seconds left at the safe
         constexpr StringId64 kWcWaves  = 0x72E01BEEBCB61949ull;   // int waves spawned so far (all three managers)
         constexpr StringId64 kWcTimer  = 0x5D3F19ABB2853A53ull;   // rogue-ui--get-t2r-timer-path (HUD timer widget)
         constexpr StringId64 kWcStart  = 0xEE5E3BFEEEE0C4C0ull;   // timer event: start (f32 secs, bool, bool), as the managers send it
@@ -2419,6 +2420,9 @@ namespace coop::enemies {
             e.wave = mode->countsWaves ? static_cast<uint8_t>(std::clamp(WcInt(kWcWaves, mode->mgr), 0, 255))
                                        : static_cast<uint8_t>(e.phase == 2 ? 1 : 0);
             e.secs = static_cast<int16_t>(secsVar ? std::clamp(WcInt(secsVar, mode->mgr), -1, 3600) : -1);
+            if (e.phase == 2 && mode->mgr == kSgMgr && DC::BoolResult(DC::Call<"get-boolean">(SID("siege-wave-active?"), kSgMgr))
+                && !DC::BoolResult(DC::Call<"get-boolean">(kSgOpened, kSgMgr)))   // an opened safe stops its script's count
+                e.secs = static_cast<int16_t>(std::clamp(WcInt(kSgSecs, kSgMgr), -1, 3600));   // secsVar stays 0: this is no wave countdown
             e.flags = (p != ~0ull && (p & 1)) ? 1 : 0;
             e.budget = mode->budget ? static_cast<uint8_t>(std::clamp(WcInt(mode->budget, mode->mgr), 0, 255)) : 0;
             return true;
@@ -2455,6 +2459,18 @@ namespace coop::enemies {
             if (!(DC::Call<"gui2-widget-exists?">(kWcTimer) & 1)) return;
             if (paused) DC::Call<"send-event">(kWcPause, kWcTimer, DC::Call<"new-boxed-value">(static_cast<uint64_t>(BoxedValueType::kF32), static_cast<float>(budget)));
             else DC::Call<"send-event">(kWcResume, kWcTimer);
+        }
+        // the partner is gone: a countdown his bench or menu had paused runs again
+        void WaveClockUnpause()
+        {
+            for (const WaveClockMode& m : kWcModes) {
+                if (!m.pause || !ENTITY::DOES_EXIST(m.mgr)) continue;
+                if (DC::BoolResult(DC::Call<"get-boolean">(m.pause, m.mgr)) && !WaveClockLocalWant()) {
+                    DC::Call<"set-boolean">(m.pause, 0ull, m.mgr);
+                    WaveClockHud(false, 0);
+                }
+                return;
+            }
         }
         // the door's animate_ params as the 46BD handler builds them (#%alloc-array 'single-frame 16 2 1; Animate_Common
         // exe+1878D00 reads arr+0 = entry pointers, arr+8 = count; entry key int +0, value +8): 10 = apReference = get-object-locator(door)
@@ -2626,6 +2642,8 @@ namespace coop::enemies {
                     }
                 }
             }
+            if (m->mgr == kSgMgr && g_wcRx.phase == 2 && mine.phase == 2)   // the safe's clock: the same seconds on both screens
+                if (const int t = coop::HuntedFollowSecs(g_wcRx.secs, mine.secs); t >= 0) DC::Call<"set-int32">(kSgSecs, t, kSgMgr);
             if (!m->killStale || !coop::WaveClockStale(g_wcRx.phase, g_wcRx.wave, mine.phase, mine.wave)) { g_wcStaleSince = -1.0f; return; }
             if (g_wcStaleSince < 0.0f || g_wcStaleWave != mine.wave) { g_wcStaleSince = g_clock; g_wcStaleWave = mine.wave; return; }
             if (g_clock - g_wcStaleSince < 6.0f) return;   // late host kills land within ~6 s
@@ -2752,6 +2770,8 @@ namespace coop::enemies {
         bool    g_eeTx = false, g_eeRx = false, g_eeLogged = false;
         float   g_eeRxAt = -1.0f;   // g_clock when the partner's edge arrived
         uint8_t g_eeDone = 0;       // client: bit per step done
+        bool    g_eeWonTx = false;  // the partner knows that the fight is won here
+        float   g_eeWonAt = -1.0f;  // g_clock when the partner's fight was won; never g_eeRx, that starts the forced ending
         std::atomic<bool> g_eeDecided{ false };   // EncounterDecided, worked out once per frame
 
         // The mode's own script knows that the fight is over 5 s and more (CAPTURE's safe: 30) before ss-encounter-manager-1 says "won", and only HUNTED
@@ -3179,7 +3199,7 @@ namespace coop::enemies {
         // AI owner also sends its corpse's ragdoll body 0 rest point once, for move-ragdoll-to-position exe+2043A20 on the copy.
         constexpr float kGoreInterval = 0.1f;
         constexpr float kGoreRestDelay = 4.0f;             // s after the death: the owner's ragdoll has come to rest
-        struct GoreSeen { uint64_t sid[coop::kGoreKnownMax]; uint8_t n; uint8_t limb; bool restSent; float deadAt; uint8_t armor; bool armorInit; };   // armour pieces off
+        struct GoreSeen { uint64_t sid[coop::kGoreKnownMax]; uint8_t n; uint8_t limb; bool restSent; float deadAt; uint8_t armor; bool armorInit; uint8_t never; bool again; };   // armour pieces off, never worn; again = send all once more
         std::unordered_map<StringId64, GoreSeen> g_gore;  // per enemy: pieces both PCs know of (sent or received)
         float g_goreAccum = 0.0f;
         // severed pieces caught at Gore_Apply exe+3BE960 (net-hooks, any thread; GoreSevereSlots: a severed limb's piece
@@ -3315,10 +3335,24 @@ namespace coop::enemies {
                     }
                 }
                 const uint8_t off = ArmorOff(proc);
-                if (!s->armorInit) { s->armor |= off; s->armorInit = true; }   // what it never wore
-                const uint8_t armor = off & ~s->armor;
+                if (!s->armorInit) { s->never = off & ~s->armor; s->armor |= off; s->armorInit = true; }   // what it never wore
+                const uint8_t armor = off & ~(s->again ? s->never : s->armor);
                 s->armor |= off;
-                if (!fresh && limb <= s->limb && !rest && !armor) continue;
+                if (s->again) {                             // the partner may lack it: severed pieces have left the state, our list still has them
+                    s->again = false;
+                    if (known.dead) continue;
+                    for (int i = 0; i < s->n && e.count < kCoopGoreMaxPieces; ++i) {
+                        if (!coop::GoreKnows(s->sid, s->n, ~s->sid[i])) continue;
+                        int k = 0;
+                        while (k < e.count && e.piece[k] != s->sid[i] && e.piece[k] != ~s->sid[i]) ++k;
+                        if (k < e.count) continue;
+                        // each severed piece stands in the list as itself and as ~itself, itself first (GoreKeys)
+                        e.severe |= static_cast<uint16_t>(1u << e.count);
+                        e.piece[e.count++] = s->sid[i];
+                    }
+                    if (!e.count && !limb && !armor) continue;
+                }
+                else if (!fresh && limb <= s->limb && !rest && !armor) continue;
                 if (limb > s->limb) s->limb = limb;
                 e.encEpoch = g_encEpoch;
                 e.npc = npc;
@@ -3873,6 +3907,11 @@ namespace coop::enemies {
         (void)senderSlot;
         size_t sz = size;
         if (!g_encEpoch || size < sizeof(CoopEncEndEvent) || !EpochOk(data, sz, __func__)) return;
+        if ((data[0] & 2) && g_eeWonAt < 0.0f) {
+            g_eeWonAt = g_clock;
+            g_eeDecided = true;
+            TO1_LOG("[enc-end] the partner's fight is won: nothing can hurt us any more (encounter %u)\n", g_encEpoch);
+        }
         if (!(data[0] & 1) || g_eeRx) return;
         g_eeRx = true;
         g_eeRxAt = g_clock;
@@ -4169,7 +4208,10 @@ namespace coop::enemies {
             const bool isHost = net::session::IsHost();
             for (int i = 0; i < n; ++i) {
                 const EnemyThrowCapture& c = batch[i];
-                const StringId64 npc = NpcByProcessId(c.pid);
+                StringId64 npc = NpcByProcessId(c.pid);
+                if (!npc)                                  // killed by the hit that made it drop its grenade
+                    for (const auto& [sid, k] : g_known)
+                        if (EnemyProcessId(static_cast<uintptr_t>(DcManager::LookupObject(sid))) == c.pid) { npc = sid; break; }
                 if (!npc || IsPuppet(npc)) continue;
                 // a client-owned enemy's death bomb is thrown after TickFollowers dropped it from g_clientOwnedLocal
                 if (isHost ? g_clientOwnedHost.count(npc) != 0 : (g_clientOwnedLocal.count(npc) == 0 && g_ownedDeadLocal.count(npc) == 0)) continue;
@@ -4181,7 +4223,7 @@ namespace coop::enemies {
                 memcpy(e.from, c.from, sizeof(e.from));
                 memcpy(e.to, c.to, sizeof(e.to));
                 memcpy(e.vel, c.vel, sizeof(e.vel));
-                if (!coop::EnemyThrowMoving(e.item, e.vel) || !CoopEnemyThrowSanitize(e)) continue;
+                if ((e.kind != kInfBurstAttack && !coop::EnemyThrowMoving(e.item, e.vel)) || !CoopEnemyThrowSanitize(e)) continue;
                 net::session::SendEvent(NEVT_COOP_ENEMY_THROW, e);
             }
         }
@@ -4648,9 +4690,9 @@ namespace coop::enemies {
                             bool freeSlot = false;
                             for (StringId64 n : g_csNpc) if (!n) freeSlot = true;
                             if (!freeSlot) {
-                                int drop = kStreams - 1;
+                                int drop = g_csNpc[kStreams - 1] == g_localBuddySid ? kStreams - 2 : kStreams - 1;   // never our companion's
                                 for (int k = 0; k < kStreams; ++k)
-                                    if (g_csOffSince[k] >= 0.0f && (g_csOffSince[drop] < 0.0f || g_csOffSince[k] < g_csOffSince[drop])) drop = k;
+                                    if (g_csNpc[k] != g_localBuddySid && g_csOffSince[k] >= 0.0f && (g_csOffSince[drop] < 0.0f || g_csOffSince[k] < g_csOffSince[drop])) drop = k;
                                 NetSetCombatPoseObj(drop, 0);
                                 g_csNpc[drop] = 0; g_csObj[drop] = 0; g_csPid[drop] = 0;
                             }
@@ -4670,14 +4712,15 @@ namespace coop::enemies {
                         if (!g_csNpc[k]) assign(k, cands[ci++].second);
                     // then an on-screen enemy without a stream takes the channel of one that has
                     // been off the partner's screen for a while (not at once: no flip-flopping)
-                    while (ci < cands.size() && onScreen(cands[ci].second)) {
+                    for (; ci < cands.size(); ++ci) {
+                        if (!onScreen(cands[ci].second)) continue;
                         int worst = -1;
                         for (int k = 0; k < kStreams; ++k)
-                            if (g_csNpc[k] && g_csOffSince[k] >= 0.0f && g_clock - g_csOffSince[k] > kOffscreenSwap
+                            if (g_csNpc[k] && g_csNpc[k] != g_localBuddySid && g_csOffSince[k] >= 0.0f && g_clock - g_csOffSince[k] > kOffscreenSwap
                                 && (worst < 0 || g_csOffSince[k] < g_csOffSince[worst])) worst = k;
                         if (worst < 0) break;
                         NetSetCombatPoseObj(worst, 0);
-                        assign(worst, cands[ci++].second);
+                        assign(worst, cands[ci].second);
                     }
                 }
             }
@@ -5153,7 +5196,8 @@ namespace coop::enemies {
         {
             if (f.runAt != g_clock || !(f.runSpeed >= 2.0f)) return false;   // its stream wasn't played in the last frame, or it doesn't run
             const uintptr_t o = static_cast<uintptr_t>(DcManager::LookupObject(npc));
-            RunOn r{ npc, o ? EnemyProcessId(o) : 0, Rd<uint32_t>(o + 0x1DD4), wake, !net::session::IsHost() };
+            if (!o || !IsOfClass(o, kRvaNpcClassId)) return false;
+            RunOn r{ npc, EnemyProcessId(o), Rd<uint32_t>(o + 0x1DD4), wake, !net::session::IsHost() };
             r.at = g_clock;
             r.speed = f.runSpeed;
             float vx = 0.0f, vz = 0.0f;
@@ -6244,12 +6288,14 @@ namespace coop::enemies {
         g_hostClaimed.clear();                             // H4
         g_deadHereSince.clear();
         for (auto& p : g_followerPtrs) p.store(0, std::memory_order_relaxed);
+        for (auto& p : g_followerPids) p.store(0, std::memory_order_relaxed);
         ClearAllGuardedEnemies();
         g_alive = AliveSnap{};
         g_spawnTries.clear();
         g_nextReconcile = 0.0f;
         // a host that leaves the lobby mid-HOLDOUT (before TickHoldoutClient's 3 s fallback) left our defense manager on its spawn gate
         RestoreHoldoutGate();
+        if (g_encEpoch) WaveClockUnpause();
         g_encEpoch = 0;
         g_publishedEpoch.store(0, std::memory_order_release);
         g_hostEnemyWeapon.clear();
@@ -6259,7 +6305,7 @@ namespace coop::enemies {
         for (auto& r : g_bossIgc) r = BossIgcRt{};        // boss cinematics start over
         g_bossDeathNpc = 0; g_bossPollNext = 0.0f;
         g_sg = {};
-        g_eeTx = g_eeRx = g_eeLogged = g_eeDecided = false; g_eeRxAt = -1.0f; g_eeDone = 0;
+        g_eeTx = g_eeRx = g_eeLogged = g_eeWonTx = g_eeDecided = false; g_eeRxAt = g_eeWonAt = -1.0f; g_eeDone = 0;
         g_huTx = CoopHuntedEvent{}; g_huRx = CoopHuntedEvent{}; g_huRxAt = -100.0f; g_huFixLogs = 0;
         g_huMissing = 0; g_huMissingAt = -100.0f; g_huCaughtUp.clear();
         g_stRxAny = false; g_stPrevOn = false; g_stPrev = 0.0f; g_tlTx = CoopTimeLimitEvent{}; g_tlRx = CoopTimeLimitEvent{}; g_tlRxAt = -100.0f; g_tlFixLogs = 0;
@@ -6293,7 +6339,7 @@ namespace coop::enemies {
         if (epoch > g_keptEpoch) ForgetRound();
         ResetLightning(!epoch);
         g_lastPartnerShot.fill({});
-        if (!epoch) RestoreHoldoutGate(); // partner reset may precede session teardown
+        if (!epoch) { RestoreHoldoutGate(); WaveClockUnpause(); }   // partner reset may precede session teardown
         ClearEnemyStreams();
         if (!epoch) ReleaseAllInert();                     // the partner is gone: nothing stays switched off
         else g_inert.clear();                              // a new round (the last level's enemies are gone)
@@ -6324,6 +6370,7 @@ namespace coop::enemies {
         g_hostClaimed.clear();                             // H4
         g_deadHereSince.clear();
         for (auto& p : g_followerPtrs) p.store(0, std::memory_order_relaxed);
+        for (auto& p : g_followerPids) p.store(0, std::memory_order_relaxed);
         ClearAllGuardedEnemies();
         g_alive = AliveSnap{};
         g_missingSince.clear();
@@ -6339,7 +6386,7 @@ namespace coop::enemies {
         for (auto& r : g_bossIgc) r = BossIgcRt{};        // boss cinematics start over
         g_bossDeathNpc = 0; g_bossPollNext = 0.0f;
         g_sg = {};
-        g_eeTx = g_eeRx = g_eeLogged = g_eeDecided = false; g_eeRxAt = -1.0f; g_eeDone = 0;
+        g_eeTx = g_eeRx = g_eeLogged = g_eeWonTx = g_eeDecided = false; g_eeRxAt = g_eeWonAt = -1.0f; g_eeDone = 0;
         g_huTx = CoopHuntedEvent{}; g_huRx = CoopHuntedEvent{}; g_huRxAt = -100.0f; g_huFixLogs = 0;
         g_huMissing = 0; g_huMissingAt = -100.0f; g_huCaughtUp.clear();
         g_stRxAny = false; g_stPrevOn = false; g_stPrev = 0.0f; g_tlTx = CoopTimeLimitEvent{}; g_tlRx = CoopTimeLimitEvent{}; g_tlRxAt = -100.0f; g_tlFixLogs = 0;
@@ -6364,21 +6411,27 @@ namespace coop::enemies {
                 next = g_clock + 5.0f;
                 g_hostEnemyWeapon.clear();
                 for (auto& [npc, tx] : g_statusTx) tx = { 0xff, 0.f };   // the current value, "fire out" too
+                for (auto& [npc, s] : g_gore) s.again = true;
                 g_sg.tx = 0;
-                g_eeTx = false;
+                g_eeTx = g_eeWonTx = false;
             }
         }
         g_clock += dt;
         if (coop::InNoReturnHub()) {   // one-shot round-end edges die in the Hideout; the epoch only moves at the next barrier,
             // after the next encounter has loaded, and a stale host edge there force-won it at once ("RUN COMPLETE" on arrival)
-            g_eeTx = g_eeRx = g_eeLogged = false; g_eeRxAt = -1.0f; g_eeDone = 0;
+            g_eeTx = g_eeRx = g_eeLogged = g_eeWonTx = false; g_eeRxAt = g_eeWonAt = -1.0f; g_eeDone = 0;
             g_sg = {};                                 // same for CAPTURE: a stale safe-open opened the next safe
             g_hoGate = {};                // HOLDOUT: the last level's own targets were restored into the next manager in the gap
         }
         {   // the partner's win counts for 20 s at most: an enemy that never spawned there can end the client's encounter far too early
-            const bool ours = g_eeTx || FightWon();
-            if (ours && !g_eeDecided) TO1_LOG("[enc-end] the fight is won here: nothing can hurt us any more (encounter %u)\n", g_encEpoch);
-            g_eeDecided = ours || (g_eeRx && coop::EncEndStepDue(g_clock - g_eeRxAt) < coop::EncEndStep::ForceEncounter);
+            const bool won = FightWon(), ours = g_eeTx || won;
+            if (won && !g_eeWonTx) {
+                g_eeWonTx = true;
+                net::session::SendEvent(NEVT_COOP_ENC_END, CoopEncEndEvent{ g_encEpoch, 2 });
+                TO1_LOG("[enc-end] the fight is won here: nothing can hurt us any more -> partner told (encounter %u)\n", g_encEpoch);
+            }
+            g_eeDecided = ours || (g_eeWonAt >= 0.0f && g_clock - g_eeWonAt < 20.0f)
+                || (g_eeRx && coop::EncEndStepDue(g_clock - g_eeRxAt) < coop::EncEndStep::ForceEncounter);
         }
         TickRunOn();            // before anything that tells an enemy whom to hunt
         TickTxEnemyAnim();      // first: a melee victim must be known before TickDamage sees it die
@@ -6491,6 +6544,12 @@ namespace coop::enemies {
             if (!ENTITY::DOES_EXIST(s.npc)) {              // not spawned on this machine (yet)
                 if (inNrEnc && !(s.flags & 1) && !g_known.count(s.npc) && !g_nrSidLogged.count(s.npc) &&
                     !g_hostClaimed.count(s.npc) && !g_huCaughtUp.count(s.npc)) { g_huMissing = s.npc; g_huMissingAt = g_clock; }
+                // Arcade Bloater's helpers: made here now, not at the next 2 s list. With none alive here the boss script would end the fight
+                if (inNrEnc && !(s.flags & 1) && g_alive.have && coop::ArcadeReinforcementBase(s.npc) && !g_known.count(s.npc)
+                    && !g_partnerPreKilled.count(s.npc) && !g_alive.enemies.count(s.npc) && !g_spawnTries.count(s.npc)) {
+                    g_alive.enemies[s.npc] = { s.pos[0], s.pos[1], s.pos[2] };
+                    g_nextReconcile = 0.0f;
+                }
                 continue;
             }
             Follower& f = g_followers[s.npc];
@@ -6566,6 +6625,7 @@ namespace coop::enemies {
                 // host reclaimed AI authority -- stop streaming our pose & return to follower mode
                 // it died here: its death stream starts before the channel goes (session::Update runs before Tick)
                 if (IsDead(s.npc)) StartDeathStream(s.npc, "our enemy died");
+                if (IsDeadOrZeroHp(s.npc)) g_ownedDeadLocal.insert(s.npc);   // its last throw is still ours to send
                 g_clientOwnedLocal.erase(s.npc);
                 StatusRoleChanged(s.npc);
                 g_enemyIdsStale = true;
@@ -6740,7 +6800,7 @@ namespace coop::enemies {
         size_t sz = size;
         if (!EpochOk(data, sz, __func__)) return;
         const bool isHost = net::session::IsHost();
-        if (!e.npc || IsPuppet(e.npc) || !coop::EnemyThrowMoving(e.item, e.vel) || !CoopEnemyThrowSanitize(e)) return;
+        if (!e.npc || IsPuppet(e.npc) || (e.kind != kInfBurstAttack && !coop::EnemyThrowMoving(e.item, e.vel)) || !CoopEnemyThrowSanitize(e)) return;
         // no ownerless fallback: a projectile without an owner could not be told apart from the world's own damage
         const uintptr_t copy = static_cast<uintptr_t>(DcManager::LookupObject(e.npc));
         const uint32_t pid = copy ? EnemyProcessId(copy) : 0;
@@ -6753,7 +6813,7 @@ namespace coop::enemies {
         }
         // remembered BEFORE the throw: an impact can land in the same frame (shared helper)
         // shortcut: an enemy whose AI moves to this PC within 20 s keeps its explosions harmless here until then; clear on TakeOver if seen
-        RememberHarmlessCopy(copy);
+        RememberHarmlessCopy(copy, e.kind == kInfBurstAttack ? 2000 : 20000);   // a living shambler that comes over soon must be able to hurt again
         if (e.kind == kInfBurstAttack || e.kind == kInfBurstDeath) {   // the engine's own Infected event on our copy
             const bool infected = IsOfClass(copy, kRvaInfectedClassId);
             const bool done = e.kind == kInfBurstDeath && (Rd<uint8_t>(copy + 0x8AF1) & 0x10) != 0;   // Infected_ExplodeDeath sets it

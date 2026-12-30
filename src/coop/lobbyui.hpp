@@ -16,7 +16,11 @@ namespace coop::lobbyui {
     inline void SeatName(char* out, size_t cap, const char* name)
     {
         if (!name || !name[0]) name = "...";
-        if (std::strlen(name) > kSeatNameMax) std::snprintf(out, cap, "%.*s...", static_cast<int>(kSeatNameMax - 3), name);
+        if (std::strlen(name) > kSeatNameMax) {
+            size_t n = kSeatNameMax - 3;
+            while (n && (name[n] & 0xC0) == 0x80) --n;     // not through the middle of a letter
+            std::snprintf(out, cap, "%.*s...", static_cast<int>(n), name);
+        }
         else std::snprintf(out, cap, "%s", name);
     }
 

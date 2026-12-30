@@ -3,12 +3,41 @@
 Psychies No Return Co-op is a modified version of TLOU2 Campaign Co-op M3.77 (1 December 2026) by cheese123113, which
 is based on Twelve Weeks by Kellie. Modified by Psych since 2 December 2026.
 
-## 1.0 build 13 (December 2026)
+## 1.0 build 14 (December 2026)
 
-**Source only so far.** The download on the releases page is still build 10. Build 13 has been tested outside the game, but
+**Source only so far.** The download on the releases page is still build 10. Build 14 has been tested outside the game, but
 two people have not played it together yet.
 
-Both players need this build. Builds 11 and 12 were never released; their fixes are in here.
+Both players need this build. Builds 11, 12 and 13 were never released; their changes are in here. Fixes from the second
+two-player session and a check of the whole mod:
+
+- Enemy waves no longer come in right next to the joined player.
+- As soon as one player has won the fight, neither player can be hurt any more.
+- The acid cloud of a living shambler shows, and hurts, on both PCs.
+- The joined player starts beside the host also after a long wait for the host's loading.
+- Mirror modifier: your partner's name and the arrow are on the right side of the screen.
+- Shared Loot: Joel's revolver ammo no longer disappears for the joined player.
+- The mod's texts are in the right place on 16:10 screens.
+- MULTIPLAYER opens the right page also when the game shows a message first.
+- A friend who waits in the lobby is told when you are still in a run.
+- Backing out before the shared run has loaded no longer keeps saving off.
+- Game folders with letters of another language work: the partner's look, the settings and the log.
+- A first load of more than two minutes no longer gives the joined player other encounter cards.
+- The vote texts call every map by the name on the board.
+- The mod shows nothing any more in the story or in the game's own No Return (name tags, lobby messages), except the
+  warning that saving is off.
+- A Steam invite accepted in the story or in a run of the game's own No Return does nothing. Go to the main menu first.
+- A grenade that an enemy drops when it is hit explodes for real on both PCs.
+- Capture: the safe shows the same time on both PCs.
+- Shared Loot: an enemy whose ammo the joined player can't use still drops something for them.
+- After your partner leaves in a fight, enemies advance on you again, and a countdown they had paused runs on.
+- Both players changing their vote at the same moment no longer starts two different encounters.
+- Enemies hear the joined player walk and run as well as the host.
+- Both players on the same character: you hear your partner pick things up.
+
+## 1.0 build 13 (December 2026)
+
+Both players need this build.
 
 New:
 

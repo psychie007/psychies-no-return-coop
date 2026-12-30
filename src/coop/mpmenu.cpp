@@ -389,17 +389,18 @@ namespace coop::mpmenu {
         int32_t*  g_kind = nullptr;
         int32_t*  g_prevKind = nullptr;
 
+        coop::setupflow::Machine g_flow;
         // the run about to load (pending +0x1C) and the one committed (+0x3C) both go to the gate, so the
         // borrowed-run latch is on before the run's first save (the Hideout rogue-set-run-active save).
         void NoteRunCommit(bool after)
         {
+            coop::NoteGuestRunLoads(g_inCoopFlow && g_flow.client);
             const bool daily = g_kind && *g_kind == 2;
             int32_t ch = -1;
             if (after) ch = static_cast<int32_t>(DC::Call<"rogue-get-player-character">());
             else if (!g_pendingCharOk || !SafeRW(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr)) + kPendingCharRva, &ch, sizeof ch, false)) return;
             coop::nrgate::NoteRunCharacter(ch, daily, after ? "committed" : "pending");
         }
-        coop::setupflow::Machine g_flow;
 
         bool Matches(uint32_t rva, const char* hex)
         {
@@ -687,6 +688,8 @@ namespace coop::mpmenu {
             PushPage(2);
         }
 
+        constexpr const char* kFriendInRun = "Your friend is in a run - you can play together when it is over.";
+
         // The client's character select, only after a difficulty START for this setup. It opens by itself when the host
         // picks; START opens it again after a step back. page-new-run and the difficulty page are skipped.
         void ClientOpenCharacterSelect(bool byHost)
@@ -697,7 +700,7 @@ namespace coop::mpmenu {
             }
             RefreshRole();
             if (!g_flow.ClientMayOpenCharacterSelect()) {
-                ShowNote("Waiting for host to select difficulty.");
+                ShowNote(coop::link::PartnerPhase() == coop::link::Phase::InRun ? kFriendInRun : "Waiting for host to select difficulty.");
                 return;
             }
             if (coop::link::GetState() != coop::link::State::Up) {
@@ -1133,7 +1136,7 @@ namespace coop::mpmenu {
                 if (ch > 1.f) virtW = 720.f * (cw / ch);
             }
             if (!(virtW > 64.f)) virtW = 1280.f;
-            return virtW / 1280.f;
+            return (std::max)(virtW / 1280.f, 1.f);   // narrower than 16:9 the engine keeps text 1280 wide
         }
 
         // Debug draw is the engine's 1280x720 space. The menu group is center-origin,
@@ -1336,10 +1339,12 @@ namespace coop::mpmenu {
             }
             else if (isClient) {
                 if (g_flow.startUnlocked && g_pickedLine[0]) info = g_pickedLine;
+                else if (coop::link::PartnerPhase() == coop::link::Phase::InRun) info = kFriendInRun;
                 else if (coop::link::PartnerPhase() == coop::link::Phase::InSetup
                     || coop::link::PartnerPhase() == coop::link::Phase::ReadyToLoad)
                     info = "Host is choosing difficulty...";
                 else if (focused == I.newRun) info = "Waiting for host to select difficulty.";
+                else if (focused == I.challenges) info = "Only the host invites.";
             }
             else if (focused == I.newRun) info = "Start a No Return run together. Your friend's game follows yours.";
             else if (focused == I.challenges) info = coop::lobby::MemberCount() >= 2 ? "Your lobby is full (2/2)." : "Invite a Steam friend to your lobby.";
@@ -1511,6 +1516,7 @@ namespace coop::mpmenu {
 
         if (g_openPending) {
             if (top == I.rogue) { g_openPending = false; g_pageVisible = true; OnOpened(); }
+            else if (MENU2::IS_PAGE_ON_STACK(MenuStack::main, kLockSid)) g_pendingAt = g_now;   // the game's own OK box waits for the player
             else if (g_now - g_pendingAt > 5000) {
                 g_openPending = false;
                 TO1_LOG("[menu] the No Return page did not come up (top %016llX)\n", static_cast<unsigned long long>(top));
@@ -1536,7 +1542,7 @@ namespace coop::mpmenu {
             g_pageVisible = true;
             g_inCoopFlow = false;
             if (g_flow.holding) g_flow.CancelHold();
-            if (coop::lobby::IsLobbyHost()) {
+            if (!coop::lobby::InLobby() || coop::lobby::IsLobbyHost()) {   // not a guest: the host may have lost the lobby meanwhile
                 g_flow.OnHostReturnedToLobby();
                 coop::ClearNoReturnSetup();
                 coop::link::SendSharedHub(g_sharedHideout ? 1 : 0, 0, 0);

@@ -181,22 +181,21 @@ namespace coop::wavecopy {
     inline std::vector<uint64_t> WavePlaces(const std::vector<SpawnSpot>& spots, uint32_t chosen, uint32_t open, uint32_t taken, uint32_t rnd)
     {
         std::vector<uint64_t> out;
-        const auto in = [&](uint32_t regions) {
+        const auto in = [&](uint32_t regions, float away) {
             out.clear();
-            std::vector<uint64_t> away10;                     // no wave comes in next to either player
-            for (const SpawnSpot& s : spots) if (s.hidden == 3 && (s.regions & regions) && !(s.regions & taken)) {
-                out.push_back(s.sid);
-                if (s.nearest >= 10.0f) away10.push_back(s.sid);
-            }
-            if (!away10.empty() && away10.size() * 2 >= out.size()) out = std::move(away10);   // never a whole wave out of less than half its places
-            return !out.empty();
+            size_t all = 0;
+            for (const SpawnSpot& s : spots) if (s.hidden == 3 && (s.regions & regions) && !(s.regions & taken)) { ++all; if (s.nearest >= away) out.push_back(s.sid); }
+            return !out.empty() && out.size() * 2 >= all;     // never a whole wave out of less than half its places
         };
-        if (in(chosen ? chosen : open)) return out;
-        for (const uint32_t set : { open, ~0u }) {            // another region, still one for the whole wave
-            uint32_t ok[32], n = 0;
-            for (uint32_t r = 1; r; r <<= 1) if ((set & r) && in(r)) ok[n++] = r;
-            if (n) { in(ok[rnd % n]); return out; }
+        for (const float away : { 10.0f, 0.0f }) {            // no wave comes in next to either player while any region has places farther off
+            if (in(chosen ? chosen : open, away)) return out;
+            for (const uint32_t set : { open, ~0u }) {        // another region, still one for the whole wave
+                uint32_t ok[32], n = 0;
+                for (uint32_t r = 1; r; r <<= 1) if ((set & r) && in(r, away)) ok[n++] = r;
+                if (n) { in(ok[rnd % n], away); return out; }
+            }
         }
+        out.clear();
         // no region is fine for both: hidden from both, else from our camera as the game has it; the farther half (from the nearer
         // player) of the region with the farthest place
         std::vector<const SpawnSpot*> away;

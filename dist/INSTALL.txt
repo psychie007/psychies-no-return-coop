@@ -10,7 +10,10 @@ Source code: SOURCE.txt.
 
 YOU NEED
 - The Last of Us Part II Remastered on Steam, game version 1.6.0. Other versions: the mod stays off.
-- A processor with AVX2 (most since 2015). On others Steam starts a different game file, and the mod stays off.
+- A processor with AVX2 (most since 2015). On others Steam starts a different game file: the mod stays off and
+  writes no log.
+- Windows. Linux and Steam Deck are not tested; there the game probably needs this launch option in Steam:
+  WINEDLLOVERRIDES="winmm=n,b" %command%
 - Two players who are Steam friends, both with the same version of this mod.
 - For the INVITE row: the Steam overlay switched on (Steam > Settings > In-Game). Without it your friend can still
   use Join Game in the friends list.
@@ -32,7 +35,9 @@ tlou2-coop.ini if you changed settings in it.
 PLAY
 - Select MULTIPLAYER on the main menu. That opens the lobby.
 - Host: select INVITE and choose your friend in Steam's window.
-- Friend: accept the invite in Steam, or use Join Game in the friends list.
+- Friend: go to the main menu first, then accept the invite in Steam, or use Join Game in the friends list. The
+  MULTIPLAYER page opens by itself. An invite accepted in the story or in the game's own No Return does nothing. If
+  the page does not open, check that both of you have the same version of the mod, and invite again.
 - The host selects START and a difficulty. Character select then opens on both PCs. BEGIN locks your character
   in; CANCEL frees it again until your friend has locked in too. Then the run loads for both. After the run
   both come back to the MULTIPLAYER page, still together.
@@ -76,12 +81,14 @@ Open tlou2-coop.ini in Notepad. Every line is explained there. Changes count fro
 
 KNOWN LIMITS
 - This is an early release. The newest parts (downed and revive, the shared encounter result, parts of the enemy
-  sync) were tested mostly outside the game and have had only one session with two players so far. Expect bugs, and
+  sync) were tested mostly outside the game and have had only two sessions with two players so far. Expect bugs, and
   please send both logs.
 - Two players. Standard No Return runs only: no custom run, no custom difficulty, no daily run, not the story.
 - MULTIPLAYER always starts a new run. A run can't be continued together another day.
-- If your partner closes the game or leaves, your run goes on. The joined player can join again; the shared result
-  then lacks what they did in that encounter before. If the host leaves, the joined player plays on alone.
+- If your partner closes the game or leaves, your run goes on. After a lost connection the joined player comes back by
+  itself while still in the run; the shared result then lacks what they did in that encounter before. After closing the
+  game or going to the main menu they can play with you again from the next run on. If the host leaves, the joined player
+  plays on alone.
 - After a connection loss of a minute or more, the joined player can meet an enemy they cannot see.
 - Right next to a downed partner the interact button only helps them up; nothing else can be picked up there.
 - If one of you has a companion on the encounter card, that encounter has no chained infected. This is the

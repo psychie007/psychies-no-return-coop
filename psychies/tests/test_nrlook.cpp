@@ -758,12 +758,18 @@ static void B49Rules()
     CHECK(near(ClampVoteTextScale(3440, 1440), 1.34375f));                   // 21:9
     CHECK(near(ClampVoteTextScale(2560, 1080), 720.0f * (2560.0f / 1080.0f) / 1280.0f));
     CHECK(near(ClampVoteTextScale(5120, 1440), 2.0f));                       // 32:9
-    CHECK(near(ClampVoteTextScale(64, 64), 0.5625f));                        // smallest usable rect
+    CHECK(near(ClampVoteTextScale(64, 64), 1.0f) && near(ClampVoteTextScale(1920, 1200), 1.0f));   // narrower than 16:9: text stays 1280 wide
     CHECK(near(ClampVoteTextScale(0, 0), 1.0f));                             // invalid / tiny
     CHECK(near(ClampVoteTextScale(63, 1080), 1.0f));
     CHECK(near(ClampVoteTextScale(1920, 63), 1.0f));
     CHECK(near(ClampVoteTextScale(-1920, 1080), 1.0f));
-    CHECK(near(ClampVoteTextScale(64, 4000), 0.5f));                         // clamp bounds
+    CHECK(near(ClampVoteTextScale(64, 4000), 1.0f));                         // clamp bounds
+    for (const float y : { 0.0f, 76.0f, 360.0f, 638.0f, 720.0f })             // 16:10 and 3:2: what the engine makes of it is y again
+        for (const int h : { 1200, 1280 }) {
+            const float r = 0.5625f * 1920.0f / static_cast<float>(h);
+            CHECK(std::fabs(r * (NarrowTextY(y, 1920, h) + 360.0f * (1.0f - r)) - y) < 0.01f);
+        }
+    CHECK(NarrowTextY(76.0f, 1920, 1080) == 76.0f && NarrowTextY(76.0f, 1366, 768) == 76.0f && NarrowTextY(76.0f, 3440, 1440) == 76.0f && NarrowTextY(76.0f, 0, 0) == 76.0f);
     CHECK(near(ClampVoteTextScale(8000, 64), 3.0f));
     // Direct: joints 0 .. srcCount-1
     CHECK(CombatPoseFitsBuffer(false, 69, -1, -1, 69));                      // exact bound
@@ -1085,27 +1091,6 @@ static void B418SfxSplitAndCombat()
         if (coop::ShouldBulletReact(true, false, now, last, cd)) { last = now; ++reacts; }
     }
     CHECK(reacts == 4);
-}
-
-static void B419aNativeSfxGate()
-{
-    const uint64_t foot = 0x9235C0B22295B632ull;      // a foot joint from the log
-    // body / footstep sounds: skipped while the copy replays the partner's lists (it plays them itself)
-    CHECK(!coop::ShouldPlayRemoteLocalSfx(foot, true));
-    // cross-rig copy (lists dropped -> native base) or no recent replay: the synced sound is the only one
-    CHECK(coop::ShouldPlayRemoteLocalSfx(foot, false));
-    // weapon / backpack (joint 0): always played
-    CHECK(coop::ShouldPlayRemoteLocalSfx(0, true));
-    CHECK(coop::ShouldPlayRemoteLocalSfx(0, false));
-    // the replay window
-    CHECK(!coop::ReplayedWithin(1000, 0, 500));       // never replayed
-    CHECK(coop::ReplayedWithin(1000, 1000, 500));
-    CHECK(coop::ReplayedWithin(1500, 1000, 500));     // exactly 500 ms
-    CHECK(!coop::ReplayedWithin(1501, 1000, 500));
-    CHECK(!coop::ReplayedWithin(999, 1000, 500));     // stamp ahead of the clock: not trusted
-    // replaying now -> footstep skipped; lists dropped 600 ms ago (cross-rig fallback) -> played again
-    CHECK(!coop::ShouldPlayRemoteLocalSfx(foot, coop::ReplayedWithin(75056562, 75056400, 500)));
-    CHECK(coop::ShouldPlayRemoteLocalSfx(foot, coop::ReplayedWithin(75057000, 75056400, 500)));
 }
 
 static void B421EventDrivenPolish()
@@ -2208,6 +2193,11 @@ static void B446GlassWire()
     e.body = 2; const float nan = std::numeric_limits<float>::quiet_NaN(); memcpy(e.hit + 4, &nan, 4); CHECK(!CoopGlassOk(e));
     memcpy(e.hit + 4, &pos[1], 4); e.objPos[2] = 2.0e5f; CHECK(!CoopGlassOk(e));
     e.objPos[2] = 0.0f; CHECK(CoopGlassOk(e));
+    const float strong = 4.0e6f;
+    for (const int at : { 0x20, 0x30, 0x34, 0x38, 0x3C }) {
+        memcpy(e.hit + at, &nan, 4); CHECK(!CoopGlassOk(e));
+        memcpy(e.hit + at, &strong, 4); CHECK(CoopGlassOk(e));          // a big impulse is honest
+    }
 }
 
 // the exact shot ray in FireShotEvent.ori / .org (no protocol change)
@@ -2883,7 +2873,6 @@ int main()
     RUN(B416VoxCapture);
     RUN(B417SfxSync);
     RUN(B418SfxSplitAndCombat);
-    RUN(B419aNativeSfxGate);
     RUN(B421EventDrivenPolish);
     RUN(B423KillDamage);
     RUN(B424HitZoneAndClientGrab);

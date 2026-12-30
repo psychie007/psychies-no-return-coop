@@ -44,8 +44,6 @@ uint32_t NetFrameClockMs();  // game thread: the engine's own frame time, for po
 // Diagnostics: one replay slot's frames since the last call -- replayed, replay failed, torn copy
 // (held last good), held last good, released to native anims.
 void NetTakeReplayStats(int slot, long* ok, long* fail, long* torn, long* hold, long* native);
-// this slot's copy replayed a list within windowMs (so it plays the partner's clip sounds itself). Any thread.
-bool NetSlotReplayedRecently(int slot, long windowMs = 500);
 void NetGetMoveStats(int slot, long* caught, long* missed);   // anim frames whose object the heap had moved (slot -1 = our player)
 void NetClearSlotReplayed(int slot);   // on detach / peer drop
 void NetTakeClipStats(int slot, long* ok, long* miss, long* featherEmpty, uint64_t* ids8);

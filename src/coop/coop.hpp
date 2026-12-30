@@ -4,6 +4,7 @@
 #include "sid/sid.hpp"
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -15,7 +16,7 @@
 //
 // Host, invite and join: the game's MULTIPLAYER menu. F6 (game window focused) leaves the session and the lobby.
 namespace coop {
-    std::string GameDir();
+    std::filesystem::path GameDir();
 
     void Tick();                       // every frame, from NetTick
     void NotePerfTicks(int part, int64_t qpcTicks);   // NetTick's parts (0 coop::Tick, 1 session, 2 CoopTick) -> [perf-mod]
@@ -48,6 +49,7 @@ namespace coop {
     // Clear drops the seed, the difficulty, and that save block.
     uint32_t HostBoardRules();
     void ArmNoReturnSetup(uint32_t seed, uint8_t difficulty, bool guestBlock);
+    void NoteGuestRunLoads(bool guestFlow);   // the run is about to load: from now on this game holds the host's run (a START alone does not)
     void ClearNoReturnSetup();
     // guest latch or borrowed-character latch on: page-rogue Resume Run must not run natively.
     bool NativeResumeBlocked();

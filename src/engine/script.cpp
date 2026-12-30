@@ -333,7 +333,9 @@ namespace SYSTEM
     Vector2 WORLD_TO_SCREEN(Vector3 position)
     {
         const uintptr_t p = DC::Call<"world-space-to-screen-space">(0, MEMORY::ALLOC_VECTOR(position));
-        return San(p) ? Rd<Vector2>(p) : Vector2{};
+        Vector2 at = San(p) ? Rd<Vector2>(p) : Vector2{};
+        if (San(p) && DC::BoolResult(DC::Call<"is-mirror-enabled?">())) at.x = 1280.0f - at.x;   // the mirror card flips the picture, not the answer
+        return at;
     }
 }
 

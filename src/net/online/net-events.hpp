@@ -29,6 +29,7 @@ inline float NetEventExpireSeconds(uint8_t type)
     case NEVT_COOP_ENEMY_STATUS:                                                    // sent on change only (a lost "fire out" burns forever)
     case NEVT_COOP_GORE:                                                            // sent on change only
     case NEVT_COOP_HOLSTER_MODS:                                                    // sent on change only
+    case NEVT_COOP_WORLDOBJ:                                                        // the last pose goes out once
     case NEVT_COOP_TRAPMINE:                                                        // each op once (client log: 81 events expired in one stall)
         return kEventExpireStateSeconds;
     default:
@@ -56,7 +57,8 @@ inline bool WaitForEnemyEpoch(uint8_t type, const uint8_t* data, size_t size, ui
     if (type == NEVT_COOP_ENEMY) {
         if (size < 4 + sizeof(CoopEnemyEntry) || (size - 4) % sizeof(CoopEnemyEntry)) return false;
     } else if (!((type == NEVT_COOP_ENEMY_WEAPON && size == sizeof(CoopEnemyWeaponEvent)) || (type == NEVT_COOP_ENEMY_STATUS && size == sizeof(CoopEnemyStatusEvent))
-        || (type == NEVT_COOP_CAPTURE && size == sizeof(CoopCaptureEvent)) || (type == NEVT_COOP_ENC_END && size == sizeof(CoopEncEndEvent)))) return false;
+        || (type == NEVT_COOP_CAPTURE && size == sizeof(CoopCaptureEvent)) || (type == NEVT_COOP_ENC_END && size == sizeof(CoopEncEndEvent))
+        || (type == NEVT_COOP_GORE && size >= offsetof(CoopGoreEvent, piece)))) return false;
     uint32_t epoch = 0;
     memcpy(&epoch, data, sizeof epoch);
     return epoch >= next;   // > : a partner that joined again counts from 1 for a moment, until it takes the host's round

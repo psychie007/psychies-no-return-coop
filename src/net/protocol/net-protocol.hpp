@@ -346,7 +346,7 @@ static_assert(sizeof(CoopCaptureEvent) == 5, "CoopCaptureEvent layout");
 // Sent once per epoch by both PCs; only the client acts on the host's (enemysync TickEncEnd), the host only logs.
 struct CoopEncEndEvent {
     uint32_t encEpoch;
-    uint8_t  flags;          // bit0 success
+    uint8_t  flags;          // bit0 success; bit1 (build 14) alone and seconds earlier: the fight is won, nobody can be hurt any more
 };
 static_assert(sizeof(CoopEncEndEvent) == 5, "CoopEncEndEvent layout");
 // protocol 81. HUNTED (card mode 1) = state script ss-survival-manager on 'ss-survival-manager-1. Its int
@@ -382,7 +382,7 @@ static_assert(sizeof(CoopTimeLimitEvent) == 8, "CoopTimeLimitEvent layout");
 // differs; heals: PRNG category 0B49458E128C35A4 catch-up and the host's difficulty, both PCs in the Hideout.
 struct CoopRunDigest {
     uint16_t seq;
-    uint8_t  flags;          // bit0 run-active (RogueManager +0x80), bit1 in the Hideout, bit2 custom-run seed override [exe+416EA08]
+    uint8_t  flags;          // bit0 run-active (RogueManager +0x80), bit1 in the Hideout, bit2 custom-run seed override [exe+416EA08], bit3 a companion on the card of `index`
     uint8_t  difficulty;     // get-difficulty
     int16_t  depth;          // svar encounter-depth (exe+1049410)
     int16_t  index;          // svar encounter-index
@@ -1268,6 +1268,12 @@ inline bool CoopGlassOk(const CoopGlassEvent& e)
     memcpy(v + 3, e.hit, 12);              // hit pos
     memcpy(v + 6, e.hit + 16, 12);         // hit dir
     for (float f : v) if (!std::isfinite(f) || std::fabs(f) > 1.0e5f) return false;
+    constexpr int kStrength[] = { 0x20, 0x30, 0x34, 0x38, 0x3C };
+    for (const int at : kStrength) {   // the strengths (+0x24 = flags)
+        float f;
+        memcpy(&f, e.hit + at, 4);
+        if (!std::isfinite(f)) return false;
+    }
     return true;
 }
 // protocol 84. Each mode manager picks the player start with group-random 4FC62CD876345934 (the GLOBAL unseeded

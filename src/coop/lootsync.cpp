@@ -56,7 +56,7 @@ namespace coop::loot {
             float firstSeen = 0.0f;
             StringId64 item = 0;
             Vector3 pos;
-            bool fromContainer = false, bornSent = false, kept = false;
+            bool fromContainer = false, bornSent = false, kept = false, ownRoll = false;
         };
 
         float g_clock = 0.0f, g_nextScan = 0.0f;
@@ -81,6 +81,7 @@ namespace coop::loot {
         std::vector<uint32_t> g_spawnQ;                       // host keys the last scan wants spawned, one a frame
         bool g_haveList = false;                              // a full list of this encounter arrived
         lootlist::ContainerOpens g_opens;
+        lootlist::ContainerOpens g_ownRolls;                  // guest: enemies whose host roll no gun here fires, they roll their own drop
         lootlist::OwnDrops g_ownDrops;
         int g_guestBorn = 0;                                  // host: pickups made at the guest's word in this encounter
         lootlist::TakenKeys g_takenKeys;
@@ -117,6 +118,7 @@ namespace coop::loot {
             g_haveList = false;
             g_guestBorn = 0;
             g_opens = {};
+            g_ownRolls = {};
             g_ownDrops = {};
             g_takenKeys.until.clear();
             g_pendingAmounts.counts.clear();
@@ -397,6 +399,7 @@ namespace coop::loot {
                 nv.item = DC::Call<"item-pickup-get-item-id">(l.name);
                 nv.pos = LOCATOR::GET_TRANSFORM(l.name).Position;
                 nv.fromContainer = g_opens.Near(g_clock, nv.pos.x, nv.pos.y, nv.pos.z);
+                nv.ownRoll = !nv.fromContainer && !g_ownDrops.Held(nv.item, g_clock) && g_ownRolls.Near(g_clock, nv.pos.x, nv.pos.y, nv.pos.z);
                 nv.kept = BossAmmo(l.name);
                 g_natives.emplace(pid, nv);
             }
@@ -422,7 +425,7 @@ namespace coop::loot {
                 const bool ownAmmo = IsAmmo(e.item) && AmmoUsableHere(e.item) == 0;
                 for (int pass = ownAmmo ? 0 : 1; pass < 2 && !best; ++pass)
                     for (const auto& [pid, nv] : g_natives) {
-                        if (pass == 0 ? !(IsAmmo(nv.item) && AmmoUsableHere(nv.item) == 1) : nv.item != e.item) continue;
+                        if (pass == 0 ? !(nv.ownRoll || (IsAmmo(nv.item) && AmmoUsableHere(nv.item) == 1)) : nv.item != e.item) continue;
                         const float d2 = Dist2(e.pos, nv.pos);
                         const float lim = (g_clock - nv.firstSeen < 10.0f) ? kBindDistYoung2 : kBindDist2;
                         if (d2 < lim && (!best || d2 < bestD)) { best = pid; bestD = d2; }
@@ -452,7 +455,7 @@ namespace coop::loot {
                 const bool twin = std::any_of(g_want.begin(), g_want.end(), [&nv](const auto& w) {
                     return w.second.item == nv.item && g_mirrors.count(w.first) && Dist2(w.second.pos, nv.pos) < kBindDistYoung2;
                 });
-                if (!twin && lootlist::KeepForBinding(age, IsAmmo(nv.item) && AmmoUsableHere(nv.item) != 0)) continue;
+                if (!twin && lootlist::KeepForBinding(age, nv.ownRoll || (IsAmmo(nv.item) && AmmoUsableHere(nv.item) != 0))) continue;
                 if (!twin && DC::BoolResult(DC::Call<"weapon-get-default-ammo-id">(nv.item))) { nv.kept = true; continue; }   // a gun the level script made for our character (Jackson): ours, as in solo
                 if (nv.fromContainer) {
                     if (age < 4.0f) continue;              // the host's drop of the same kill may still bind it
@@ -471,7 +474,7 @@ namespace coop::loot {
         bool IsAmmo(StringId64 item)
         {
             static const StringId64 k[] = { SID("ammo-arrow"), SID("ammo-arrow-explosive"), SID("ammo-crossbow"),
-                SID("ammo-flamethrower"), SID("ammo-pistol"), SID("ammo-revolver"), SID("ammo-rifle"), SID("ammo-rifle-mpx5"),
+                SID("ammo-flamethrower"), SID("ammo-pistol"), SID("ammo-revolver"), SID("ammo-revolver-joel"), SID("ammo-rifle"), SID("ammo-rifle-mpx5"),
                 SID("ammo-rifle-tommy"), SID("ammo-rifle-vepr"), SID("ammo-shotgun"), SID("ammo-shotgun-baserri"), SID("ammo-xcaliber") };
             return std::find(std::begin(k), std::end(k), item) != std::end(k);
         }
@@ -741,8 +744,14 @@ namespace coop::loot {
         // solo) and TickGuest lets that stand for the host's drop. The host keeps the killer's roll (a guest kill's roll).
         StringId64 rolled = 0;
         std::memcpy(&rolled, r.roll, sizeof rolled);
-        if (!net::session::IsHost() && IsAmmo(rolled) && AmmoUsableHere(rolled) == 0)
+        int32_t amount = 0;                                // -1 = the item's own; the engine's rolls never go past these
+        std::memcpy(&amount, r.roll + 16, sizeof amount);
+        if (rolled == ~0ull || amount < -1 || amount > 999) return;
+        if (!net::session::IsHost() && IsAmmo(rolled) && AmmoUsableHere(rolled) == 0) {
+            const Vector3 at = LOCATOR::GET_TRANSFORM(r.npc).Position;
+            g_ownRolls.Note(g_clock, at.x, at.y, at.z);
             return;
+        }
         if (SafeRW(p + kNpcDropRoll, r.roll, sizeof r.roll, true)) Wr<uint8_t>(p + kNpcDropRolled, 1);
     }
 }

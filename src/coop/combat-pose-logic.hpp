@@ -106,12 +106,21 @@ namespace coop {
         keepRange = inNoReturn ? 90.0f : 38.0f;
     }
 
-    // the nametag / vote text X scale: the 720-tall virtual width / 1280 (16:9 = 1). An unusable client rect keeps 1.
+    // the nametag / vote text X scale: the 720-tall virtual width / 1280 (16:9 = 1). An unusable client rect keeps 1, and so does
+    // a picture narrower than 16:9: there the engine keeps text 1280 wide and squeezes its height instead (NarrowTextY).
     inline float ClampVoteTextScale(int width, int height)
     {
         if (width < 64 || height < 64) return 1.0f;
         const float s = (720.0f * (static_cast<float>(width) / static_cast<float>(height))) / 1280.0f;
-        return s < 0.5f ? 0.5f : (s > 3.0f ? 3.0f : s);
+        return s < 1.0f ? 1.0f : (s > 3.0f ? 3.0f : s);
+    }
+
+    // Narrower than 16:9 the engine draws text at r * (y + 360 (1 - r)), r = the picture's width / its width at 16:9: the y that ends up at `y`.
+    inline float NarrowTextY(float y, int width, int height)
+    {
+        if (width < 64 || height < 64) return y;
+        const float r = 0.5625f * static_cast<float>(width) / static_cast<float>(height);
+        return r < 0.999f ? y / r - 360.0f * (1.0f - r) : y;
     }
 
     // a combat / victim pose fits a segment-0 local TRS buffer of exactly bufJoints joints (hk_Case5: the buffer

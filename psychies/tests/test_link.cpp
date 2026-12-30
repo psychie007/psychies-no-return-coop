@@ -505,6 +505,19 @@ int main()
     CHECK(fake::SentOfType(7).empty());
     CHECK(fake::SentOfType(2).empty());
     coop::link::SetPhase(coop::link::Phase::ReadyToLoad);
+    {   // a host whose START the guest has not taken yet is still choosing: in a line gap the guest would load his old pick
+        auto ph = fake::SentOfType(7);
+        CHECK(ph.size() == 1 && ph[0].data[2] == static_cast<uint8_t>(coop::link::Phase::InSetup));
+        CHECK(coop::link::Start(0x4444));
+        uint32_t id = 0;
+        std::memcpy(&id, &fake::SentOfType(4)[0].data[2], 4);
+        fake::Deliver(kFriend, Msg32(5, id));
+        Tick();
+        CHECK(coop::link::StartAcked());
+        coop::link::SetPhase(coop::link::Phase::InSetup);
+        fake::sent.clear();
+        coop::link::SetPhase(coop::link::Phase::ReadyToLoad);
+    }
     {
         auto ph = fake::SentOfType(7);
         CHECK(ph.size() == 1 && ph[0].reliable);

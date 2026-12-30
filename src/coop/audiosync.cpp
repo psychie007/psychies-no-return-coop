@@ -1349,8 +1349,6 @@ namespace coop::audio {
             memcpy(&e, data + 1 + sizeof(CoopSfxEntry) * static_cast<size_t>(i), sizeof e);
             ++g_ss.recv;
             if (!e.sound) { ++g_replay.invalid; continue; }
-            // while the copy replays the partner's anim lists it already plays their clip sounds itself
-            if (!e.npc && !coop::ShouldPlayRemoteLocalSfx(e.joint, NetSlotReplayedRecently(senderSlot, 500))) { ++g_replay.onPurpose; continue; }
             StringId64 target = e.npc;
             if (!target) target = puppet;                  // the sender's own sound
             else if (!coop::IsFromEnemyAiOwner(imHost, senderSlot, coop::enemies::IsClientOwned(e.npc))) { ++g_replay.onPurpose; continue; }   // from its AI owner (was host only)

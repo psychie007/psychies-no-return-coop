@@ -91,6 +91,7 @@ static void checkReliableWindow() {
     };
     receiveState(41, 300000);
     CHECK(deliveries == 0);
+    CHECK(NetEventExpireSeconds(NEVT_COOP_WORLDOBJ) == kEventExpireStateSeconds);
     receiveState(42, 1);
     receiveState(42, 1);
     CHECK(deliveries == 1);
@@ -300,10 +301,10 @@ int main() {
         CHECK(!WaitForEnemyEpoch(NEVT_COOP_ENEMY,kill,3,1));
         CHECK(!WaitForEnemyEpoch(NEVT_COOP_ENEMY_FIRE,kill,sizeof kill,1));
         // w36h: a partner that joined again counts from 1 for a moment: what is sent only once waits for the host's round 3 as well, an old round never waits
-        CoopEnemyStatusEvent status{}; status.encEpoch=3; const CoopCaptureEvent safe{3,1}; const CoopEncEndEvent over{3,1};
+        CoopEnemyStatusEvent status{}; status.encEpoch=3; const CoopCaptureEvent safe{3,1}; const CoopEncEndEvent over{3,1}; CoopGoreEvent gore{}; gore.encEpoch=3;
         const auto waits=[](uint8_t type,const auto& e,uint32_t next){ return WaitForEnemyEpoch(type,reinterpret_cast<const uint8_t*>(&e),sizeof e,next); };
-        for (uint32_t next : { 1u, 3u }) CHECK(waits(NEVT_COOP_ENEMY_STATUS,status,next) && waits(NEVT_COOP_CAPTURE,safe,next) && waits(NEVT_COOP_ENC_END,over,next));
-        for (uint32_t next : { 0u, 4u }) CHECK(!waits(NEVT_COOP_ENEMY_STATUS,status,next) && !waits(NEVT_COOP_CAPTURE,safe,next) && !waits(NEVT_COOP_ENC_END,over,next));
+        for (uint32_t next : { 1u, 3u }) CHECK(waits(NEVT_COOP_ENEMY_STATUS,status,next) && waits(NEVT_COOP_GORE,gore,next) && waits(NEVT_COOP_CAPTURE,safe,next) && waits(NEVT_COOP_ENC_END,over,next));
+        for (uint32_t next : { 0u, 4u }) CHECK(!waits(NEVT_COOP_ENEMY_STATUS,status,next) && !waits(NEVT_COOP_GORE,gore,next) && !waits(NEVT_COOP_CAPTURE,safe,next) && !waits(NEVT_COOP_ENC_END,over,next));
         // state given up after 30 s is counted (it is said again), a footstep is not
         NetEventChannel lost; lost.Queue(NEVT_COOP_ENC_END,0,kBroadcastSlot,&over,sizeof over,0.f); lost.Queue(NEVT_COOP_FOOTSTEP,0,kBroadcastSlot,&over,sizeof over,0.f);
         lost.WriteBlock(block,sizeof block,29.f); CHECK(lost.ExpiredCount()==1 && lost.StatesGivenUp()==0);

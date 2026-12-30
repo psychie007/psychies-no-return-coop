@@ -205,10 +205,18 @@ namespace coop::link {
             return twoRuns && phase > static_cast<uint8_t>(Phase::InSetup) ? static_cast<uint8_t>(Phase::InSetup) : phase;
         }
 
+        // What we tell the partner of ourselves. A host is not ready while the guest has not taken the new START: in a line gap he
+        // would load his old pick alone.
+        uint8_t OurPhase()
+        {
+            if (coop::lobby::IsLobbyHost() && g_phase == static_cast<uint8_t>(Phase::ReadyToLoad) && !g_acked) return static_cast<uint8_t>(Phase::InSetup);
+            return ForPartner(g_phase);
+        }
+
         // Reliable, including the session-restart flag (8 | 32).
         void SendPhase()
         {
-            uint8_t b[7] = { kMagic, kPhase, ForPartner(g_phase) };
+            uint8_t b[7] = { kMagic, kPhase, OurPhase() };
             Put32(b + 3, NextOrder());
             net::steam::SendReliable(g_peer, b, sizeof(b), net::steam::kChannelLink);
         }
@@ -219,7 +227,7 @@ namespace coop::link {
             uint8_t b[kPingSize] = { kMagic, kPing };
             Put32(b + 2, NextOrder());
             Put64(b + 6, g_now);
-            b[14] = ForPartner(g_phase);
+            b[14] = OurPhase();
             Put32(b + 15, g_overSeed);
             net::steam::Send(g_peer, b, sizeof(b), net::steam::kChannelLink);
             // ReadyToLoad has to be on the wire before the other PC loads. The phase
@@ -240,7 +248,7 @@ namespace coop::link {
             if (n + lv + 1 + ln + 1 > sizeof(b)) return;
             std::memcpy(b + n, ver, lv + 1); n += lv + 1;
             std::memcpy(b + n, name ? name : "", ln + 1); n += ln + 1;
-            if (n < sizeof(b)) b[n++] = ForPartner(g_phase);
+            if (n < sizeof(b)) b[n++] = OurPhase();
             net::steam::Send(g_peer, b, static_cast<int>(n), net::steam::kChannelLink);
         }
 

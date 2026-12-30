@@ -45,6 +45,7 @@
 #include "log.hpp"
 #include "sid/sidbase.hpp"
 #include "loader/config.hpp"
+#include "loader/boot.hpp"              // AwaitHook: engine threads run while these are set
 #include "net-common.hpp"   // g_base
 #include "engine/gameinfo.hpp"
 #include "safe-mem.hpp"
@@ -70,14 +71,12 @@
 extern bool multiplayer;   // match.cpp: gates the session/replication half of NetTick
 
 namespace coop {
-    std::string GameDir()
+    std::filesystem::path GameDir()   // wide: a folder can have letters that this PC's code page lacks
     {
-        char path[MAX_PATH];
-        const DWORD n = GetModuleFileNameA(nullptr, path, MAX_PATH);
+        wchar_t path[MAX_PATH];
+        const DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
         if (n == 0 || n >= MAX_PATH) return {};
-        std::string s(path, n);
-        const size_t slash = s.find_last_of("\\/");
-        return slash == std::string::npos ? std::string{} : s.substr(0, slash + 1);
+        return std::filesystem::path(path).parent_path();
     }
 
     namespace {
@@ -105,14 +104,14 @@ namespace coop {
             return s;
         }
 
-        void WriteDefaultConfig(const std::string& path)
+        void WriteDefaultConfig(const std::filesystem::path& path)
         {
             std::ofstream f(path);
             if (!f) return;
             f << "; Psychies No Return Co-op settings. Lines starting with ; are comments.\n"
                  "; name            = shown to your partner (Player = use your Steam name)\n"
                  "; overlay         = 1 shows the co-op status, messages (also about saving), card votes and the waiting line\n"
-                 "; nametags        = 1 shows your partner's name above their character\n"
+                 "; nametags        = 1 shows both players' names above their characters in a MULTIPLAYER run\n"
                  "; partner_pointer = 1 shows an arrow, name and distance toward your partner when they are off screen\n"
                  "; friendlyfire    = 1 lets your shots hurt your partner (the host's setting counts for both)\n"
                  "; shared_hideout  = 1 starts the MULTIPLAYER page with SHARED HIDEOUT on\n"
@@ -126,7 +125,7 @@ namespace coop {
 
         void LoadConfig()
         {
-            const std::string path = GameDir() + "tlou2-coop.ini";
+            const std::filesystem::path path = GameDir() / "tlou2-coop.ini";
             std::ifstream f(path);
             if (!f) {
                 WriteDefaultConfig(path);
@@ -275,13 +274,14 @@ namespace coop {
 
         uint8_t __fastcall hk_LookupAllLevels(uintptr_t mgr, uint64_t id, uintptr_t* outLevel, uintptr_t* outA, uintptr_t* outEnt)
         {
+            boot::AwaitHook<g_hkLookupAllLevels>();
             if (mgr) g_capturedMgr = mgr;
             return g_hkLookupAllLevels.unsafe_fastcall<uint8_t>(mgr, id, outLevel, outA, outEnt);
         }
 
         void InstallLevelMgrCapture()
         {
-            g_hkLookupAllLevels = safetyhook::create_inline(reinterpret_cast<void*>(g_base + kRvaLookupAllLevels),
+            boot::Install<g_hkLookupAllLevels>(reinterpret_cast<void*>(g_base + kRvaLookupAllLevels),
                 reinterpret_cast<void*>(hk_LookupAllLevels));
             to1log::Hook("level list", static_cast<bool>(g_hkLookupAllLevels));
         }
@@ -618,7 +618,7 @@ namespace coop {
         {
             const unsigned long long caller = reinterpret_cast<uintptr_t>(_ReturnAddress()) - g_base;
             uint32_t use = seed;
-            if (caller == 0x104DE23 && (g_boardRules.load() >> 16) == 1) {
+            if (caller == 0x104DE23 && ((g_boardRules.load() >> 16) & 1)) {   // also the seeding right before the deal: a slow load must not use the time up
                 g_boardDeadline.store(GetTickCount64() + 120000);
                 g_boardRules.fetch_or(encvote::kGenerating);
             }
@@ -745,7 +745,7 @@ namespace coop {
         bool  g_hooksOn = false;
 
         int   g_guestOwnDifficulty = -1;               // our difficulty before matching the host's
-        void Flash(const char* msg);
+        void Flash(const char* msg, bool anywhere = false);
 
         void EnsureLocalIdentity()
         {
@@ -1107,8 +1107,10 @@ namespace coop {
         // One-line on-screen message under the status line, shown for a few seconds.
         char  g_flash[160] = {};
         float g_flashUntil = 0.0f;
-        void Flash(const char* msg)
+        bool  g_flashAnywhere = false;   // also outside our mode: saving is off, or this run is not the partner's
+        void Flash(const char* msg, bool anywhere)
         {
+            g_flashAnywhere = anywhere;
             snprintf(g_flash, sizeof(g_flash), "%s", msg);
             g_flashUntil = g_clock + 5.0f;
         }
@@ -1163,7 +1165,7 @@ namespace coop {
                 return;
             }
             // Hideout AND encounters. The partner copy is always c-lev-1 in No Return.
-            const bool want = FramePlayerExists()
+            const bool want = FramePlayerExists() && RunIsCoop()
                 && (coop::lobby::InLobby() || net::session::IsRunning());
             if (want && (g_nrBuddyState == BuddyLoadState::Ready || g_nrBuddyState == BuddyLoadState::TimedOut) && nowMs >= g_nrBuddyNextPollMs) {
                 g_nrBuddyNextPollMs = nowMs + 1000;          // get-spawner walks every spawner: 1 Hz
@@ -1398,7 +1400,7 @@ namespace coop {
                     DrawNameTagFor(p.npcSid, p.name[0] ? p.name : "Partner", camPos, fx, fy, fz, above, hp,
                         GrabHeld(p.netSlot, hp > 0 && p.State().inMelee >= 2) || (hp > 0 && p.State().inMelee == 3), down);   // 3: at once, he can be helped
                 }
-            if (!g_cfg.nametags) return;
+            if (!g_cfg.nametags || !InNoReturn() || !RunIsCoop()) return;   // nothing of ours in the Story or the game's own No Return
 
             // our own name over our own character too (user request), solo or not, next to the vote tag.
             // Solo never ran EnsureLocalIdentity, so take the Steam / ini name once here (not its look probe).
@@ -1661,6 +1663,9 @@ namespace coop {
             uint64_t h = MixByte(14695981039346656037ull, n, 4);
             for (uint32_t i = 0; i < n; ++i) {
                 const uint8_t* e = buf + static_cast<size_t>(i) * kCardStride;
+                uint64_t companion = 0;
+                std::memcpy(&companion, e + 0x20, 8);
+                if (static_cast<int>(i) == d.index && companion) d.flags |= 8;
                 for (int o = 0x00; o < 0x20; ++o) h = MixByte(h, e[o], 1);   // id, mode, task, subtask
                 for (int o = 0x30; o < 0x44; ++o) h = MixByte(h, e[o], 1);   // seeds, faction, layout
                 uint32_t sk = 0;
@@ -1722,7 +1727,7 @@ namespace coop {
             if (!host && (d.flags & p.flags & 1) && d.primarySeed != p.primarySeed && g_rdPend[1] && static_cast<uint16_t>(p.seq - g_rdPendSeq[1]) >= 3) {
                 g_otherRun = d.primarySeed;
                 TO1_LOG("[coop] the host is in another run (seed %08X, ours %08X) - leaving the session\n", p.primarySeed, d.primarySeed);
-                Flash("Your partner is in another run - quit to the menu to play on together");
+                Flash("Your partner is in another run - quit to the menu to play on together", true);
                 StopSession();
                 return;
             }
@@ -1831,6 +1836,7 @@ namespace coop {
         SafetyHookInline g_hkLogEvent;
         uint64_t* __fastcall hk_LogEvent(uint64_t* out, int argc, const uint64_t* args, void* ctx)
         {
+            boot::AwaitHook<g_hkLogEvent>();
             char name[32], text[200];
             if (argc >= 3 && args && CopyJointName(reinterpret_cast<const char*>(args[0]), name, sizeof name)
                 && !std::strncmp(name, "rogue-score-display", 19) && CopyJointName(reinterpret_cast<const char*>(args[2]), text, sizeof text)) {
@@ -1859,6 +1865,7 @@ namespace coop {
             // push rbx/rbp/rsi/rdi/r12/r14/r15; sub rsp,0E0h (no RIP-relative bytes)
             static const uint8_t kLogEvent[16] = { 0x40, 0x53, 0x55, 0x56, 0x57, 0x41, 0x54, 0x41, 0x56, 0x41, 0x57, 0x48, 0x81, 0xEC, 0xE0, 0x00 };
             HookIfMatches(g_hkLogEvent, 0x1A4AF50, kLogEvent, reinterpret_cast<void*>(hk_LogEvent), "encounter result");
+            boot::ready<g_hkLogEvent>.store(true, std::memory_order_release);
         }
 
         // the partner is loading into or playing this run. A partner back in the lobby (rejoined or quit mid-run)
@@ -1939,7 +1946,7 @@ namespace coop {
             const int32_t depth = ReadDepth();
             const uint64_t now = GetTickCount64();
             if (HoldForRewardBox(now, depth)) return true;
-            if (!g_vote.OnLocalVote(now, ev + 0x28, card, depth, node, sub)) {
+            if (!g_vote.OnLocalVote(now, ev + 0x28, card, depth, node, sub, coop::setupflow::SettleMs(coop::link::PingMs()))) {
                 return true;
             }
             std::memcpy(g_voteArg0, ev + 0x28, 16);
@@ -1956,6 +1963,7 @@ namespace coop {
 
         int __fastcall hk_BroadcastEvent(void* mgr, void* filter, void* event)
         {
+            boot::AwaitHook<g_hkBroadcast>();
             const uintptr_t ev = reinterpret_cast<uintptr_t>(event);
             if (g_voteBypass) {
                 g_hkBroadcast.unsafe_fastcall<void>(mgr, filter, event);
@@ -2027,7 +2035,7 @@ namespace coop {
                 to1log::Hook("encounter vote", false);
                 return;
             }
-            g_hkBroadcast = safetyhook::create_inline(reinterpret_cast<void*>(g_base + kRvaBroadcastEvent),
+            boot::Install<g_hkBroadcast>(reinterpret_cast<void*>(g_base + kRvaBroadcastEvent),
                 reinterpret_cast<void*>(hk_BroadcastEvent));
             g_voteOk = static_cast<bool>(g_hkBroadcast);
             to1log::Hook("encounter vote", g_voteOk);
@@ -2052,7 +2060,7 @@ namespace coop {
             }
             g_voteWasHub = hub;
             {   // why the partner's vote is not coming yet (DrawVoteBanner shows it)
-                const bool linked = hub && coop::lobby::PartnerId() && coop::lobby::MemberCount() >= 2
+                const bool linked = hub && RunIsCoop() && coop::lobby::PartnerId() && coop::lobby::MemberCount() >= 2
                     && coop::link::GetState() == coop::link::State::Up;
                 uint8_t runOn = 1;                         // 0 = the run is over (its results are up): nothing to wait for, the partner may be leaving already
                 Rpm(g_base + kRvaRogue + 0x80, &runOn, 1);
@@ -2060,6 +2068,7 @@ namespace coop {
                     TO1_LOG("[vote] %s\n", g_hideoutWait.shown == coop::encvote::HideoutWait::OnTheWay ? "partner not at the board yet - line shown" : g_hideoutWait.shown == coop::encvote::HideoutWait::LeftRun ? "partner left the run (back in the menu) - line shown" : "line cleared");
             }
             if (!hub) return;
+            if (g_vote.local.active && !coop::lobby::PartnerId() && g_vote.OnHideoutLeave()) coop::link::SendEncVote(0, -1, -1, 0, 0);   // he left for good: our pick is not held for the next one
 
             const uint64_t peer = coop::link::PeerBoardKey();
             const uint64_t mine = BoardKey();
@@ -2085,7 +2094,7 @@ namespace coop {
                 g_vote.OnPeerVote(now, true, card, depth, node, sub, (active & coop::encvote::kVoteCompanion) != 0);
             else if (linked && started) {
                 if (!g_vote.peer.active) TO1_LOG("[vote] the partner is already in card %d, his pick got lost - taken from the run check\n", his.index);
-                g_vote.OnPeerVote(now, true, his.index, his.depth, 0, 0, g_vote.partnerCompanion);
+                g_vote.OnPeerVote(now, true, his.index, his.depth, 0, 0, (his.flags & 8) != 0);
             }
             else if (g_vote.peer.active)
                 g_vote.OnPeerVote(now, false, -1, -1, 0, 0);
@@ -2144,7 +2153,7 @@ namespace coop {
             if (!CardOf(card, &id, &node, &sub)) return;
             const int32_t depth = ReadDepth();
             if (HoldForRewardBox(now, depth)) return;
-            if (!g_vote.OnLocalVote(now, g_voteFocusArg0, card, depth, node, sub)) return;
+            if (!g_vote.OnLocalVote(now, g_voteFocusArg0, card, depth, node, sub, coop::setupflow::SettleMs(coop::link::PingMs()))) return;
             std::memcpy(g_voteArg0, g_voteFocusArg0, 16);
             g_voteHaveArg1 = false;               // the 1-arg click form: our character spends no trait
             g_voteClickSender = 0;
@@ -2248,6 +2257,7 @@ namespace coop {
                     else
                         TO1_LOG("[start-line] another partner - round count reset\n");
                 }
+                if (prev != 0 && InNoReturnHub()) coop::enemies::Reset();   // his companion's copy goes with him
             }
 
             static uint32_t s_encGen = 0;
@@ -2678,7 +2688,7 @@ namespace coop {
             DrawBarrierBanner();
             const bool inGame = FramePlayerExists();   // cached per coop tick
             if (!inGame || coop::mpmenu::PageOpen()) return;
-            if (net::session::IsRunning() && (net::session::IsConnected() || coop::lobby::PartnerId())) {   // not for a host who plays alone
+            if (net::session::IsRunning() && (net::session::IsConnected() || PartnerInRun())) {   // not for a host who plays alone, or whose friend waits in the lobby
                 const char* state = net::session::IsConnected() ? "connected" : "connecting...";
                 char who[96] = "";
                 char ping[32] = "";
@@ -2690,7 +2700,7 @@ namespace coop {
                 snprintf(line, sizeof(line), "CO-OP: %s%s%s", state, net::session::IsConnected() ? who : "", ping);
                 DebugDrawCommon::DrawTextPrintV(20.0f, 20.0f, 0.6f, _rgb(235, 235, 235), "%s", line);
             }
-            if (g_flash[0] && g_clock < g_flashUntil)
+            if (g_flash[0] && g_clock < g_flashUntil && (g_flashAnywhere || (InNoReturn() && RunIsCoop())))
                 DebugDrawCommon::DrawTextPrintV(20.0f, 40.0f, 0.6f, _rgb(255, 210, 120), "%s", g_flash);
         }
     }
@@ -2740,10 +2750,11 @@ namespace coop {
         g_otherRun = 0;
         if (guestBlock) {
             g_guestRunActive = true;
-            g_guestRunInMemory = true;
             g_blockSaves.store(true, std::memory_order_relaxed);
         }
     }
+
+    void NoteGuestRunLoads(bool guestFlow) { if (guestFlow || g_guestRunActive) g_guestRunInMemory = true; }
 
     // The save latch outlives the co-op run: it does not make a later run of our own the host's.
     namespace { uint32_t RunSeed(); }   // below
@@ -2765,7 +2776,7 @@ namespace coop {
 
     bool NativeResumeBlocked()   // this game holds a run that is not ours to resume natively
     {
-        return g_guestRunInMemory || coop::nrgate::BorrowedRun();
+        return g_guestRunActive || g_guestRunInMemory || coop::nrgate::BorrowedRun();
     }
 
     void ClearNoReturnSetup()
@@ -2894,7 +2905,10 @@ namespace coop {
         // PERF_SUB(name, call) = the same call, timed for [perf-sub] / [perf-spike]
         PERF_SUB("LogWhereWeAre", LogWhereWeAre());
         // separate Steam, link and game work without double-counting their timings.
-        PERF_SUB("lobby::Tick", coop::lobby::Tick(g_clock, net::session::IsRunning(), net::session::IsRunning() && net::session::IsHost()));
+        PERF_SUB("lobby::Tick", coop::lobby::Tick(g_clock, net::session::IsRunning(), net::session::IsRunning() && net::session::IsHost(), [] {
+            const bool player = FramePlayerExists();
+            return coop::lobby::AcceptInvite(player, InNoReturn() && (RunIsCoop() || coop::mpmenu::InCoopFlow()), !player && MENU2::GET_TOP_PAGE_IN_STACK(MenuStack::main) != 0);
+        }));
         PERF_SUB("link::Tick", coop::link::Tick(GetTickCount64()));
         PERF_SUB("TickEncounterVote", TickEncounterVote());
         PERF_SUB("TickBoardMarks", TickBoardMarks());
@@ -2991,7 +3005,7 @@ namespace coop {
             else if (!s_told) {
                 s_told = true;
                 TO1_LOG("[save] saving stays OFF: this game still holds the host's run (a restart brings your own back)\n");
-                Flash("Saving stays off until you restart the game - your own save is safe");
+                Flash("Saving stays off until you restart the game - your own save is safe", true);
             }
         }
         coop::nrgate::Tick(InNoReturn());
@@ -3003,7 +3017,7 @@ namespace coop {
             TO1_LOG("[save] saving is %s\n", !block ? "ON"
                 : borrowed ? "OFF (run with a borrowed character, until restart)"
                 : "OFF (guest in the host's game)");
-            if (borrowed) Flash("Locked character: saving and trophies stay off until you restart - your save is safe");
+            if (borrowed) Flash("Locked character: saving and trophies stay off until you restart - your save is safe", true);
         }
         // the flash above fires on character select, where the overlay does not draw, and is gone after the
         // load. Say it once in the run and once on entering the Story / any other world: the latch blocks those saves too.
@@ -3014,7 +3028,7 @@ namespace coop {
                 s_borrowedTold = where;
                 TO1_LOG("[save] borrowed character: saving and trophies stay off until restart (%s)\n", where == 1 ? "No Return" : "outside No Return");
                 Flash(where == 1 ? "Locked character: saving and trophies stay off until you restart - your save is safe"
-                    : "Saving and trophies are OFF until you restart the game - progress made now will NOT be saved");
+                    : "Saving and trophies are OFF until you restart the game - progress made now will NOT be saved", true);
             }
         }
         static int s_shownBlocked = 0;
@@ -3026,7 +3040,7 @@ namespace coop {
             const char* why = coop::nrgate::SaveSkipText(InNoReturn(), borrowed, sessionGuest || g_guestRunActive);
             // A run saves about 14 times a minute: each reason is said once, or it covers every other message.
             // Outside No Return progress is being lost: said at every save.
-            if (!InNoReturn() || strcmp(why, s_skipTold) != 0) Flash(why);
+            if (!InNoReturn() || strcmp(why, s_skipTold) != 0) Flash(why, true);
             s_skipTold = why;
         }
 
@@ -3242,8 +3256,10 @@ namespace coop {
                 return at == s_regions.end() ? 0u : 1u << (at - s_regions.begin());
             };
             uint32_t taken = 0, open = 0;
+            // the spawn regions only answer for 'player, and the partner's body here is an NPC: ask for the place he stands on
+            const uint64_t him = MEMORY::ALLOC_BOUND_FRAME({ his.posX, his.posY, his.posZ }, { 0.0f, 0.0f, 0.0f, 1.0f });
             for (const StringId64 r : s_regions)
-                if (DC::BoolResult(DC::Call<"player-in-region?">(r, 2)) || DC::BoolResult(DC::Call<"object-in-region?">(p->npcSid, r))) taken |= bit(r);
+                if (DC::BoolResult(DC::Call<"player-in-region?">(r, 2)) || (DC::BoolResult(him) && DC::BoolResult(DC::Call<"locator-in-region?">(him, r, kMe)))) taken |= bit(r);
             for (const StringId64 r : list(kOpen)) open |= bit(r);
             const uint32_t chosen = DcTrue(DC::Call<"get-boolean">(kTogether, kWm)) ? bit(DC::Call<"get-symbol">(kChosen, kWm)) : 0;
             const Vector3 me = LOCATOR::GET_TRANSFORM(kMe).Position;
@@ -4080,7 +4096,7 @@ namespace coop {
             const uint64_t pick = mgr ? DC::Call<"get-symbol">(kStartSpawnVar, mgr) : 0;
             if (!pick || pick == ~0ull) return;                // not picked yet (a missing native answers ~0)
             if (pick == kNullSpawner) return;                  // 'null until the manager picks; sent as the host's start it made the client stay put
-            if (!g_spot.firstMs) g_spot.firstMs = now;
+            if (!g_spot.firstMs || g_barrier.freezeActive) g_spot.firstMs = now;   // the wait at the start line does not count
             const bool late = now - g_spot.firstMs > kStartWindowMs;
             if (net::session::IsHost()) {
                 if (late) { g_spot.done = true; return; }
@@ -5409,9 +5425,10 @@ namespace coop {
                 memcpy(tgtPos, e.pos, sizeof tgtPos);       // aligned copies (the packet struct is packed)
                 memcpy(tgtRot, e.rot, sizeof tgtRot);
                 const uintptr_t prop = show ? EnsureWorkbenchProp(s, e.weapon, tgtPos, tgtRot) : BpObjectOf(r.propSid);
-                if (prop && show != r.propShown) { NetSetAllMeshesVisible(prop, show, &r.propShownBits); r.propShown = show; }
+                const bool see = show && !g_lwb.inBench;    // at our own bench our own gun lies there
+                if (prop && see != r.propShown) { NetSetAllMeshesVisible(prop, see, &r.propShownBits); r.propShown = see; }
                 if (prop && show) {
-                    if (e.flags & kWbMods) {
+                    if (see && (e.flags & kWbMods)) {
                         uint8_t mods[kCoopWeaponModBytes];
                         memcpy(mods, e.mods, sizeof mods);
                         net::engine::ApplyWeaponModsGuarded(prop, e.weapon, mods, e.attachMask);   // writes only on a change
@@ -5422,7 +5439,7 @@ namespace coop {
                         Quaternion{ r.curRot[0], r.curRot[1], r.curRot[2], r.curRot[3] }));
                 }
                 // 2b. its parts object, with the sub-meshes the sender's apply-upgrade has revealed
-                const bool showParts = (e.flags & kWbParts) != 0;
+                const bool showParts = (e.flags & kWbParts) != 0 && !g_lwb.inBench;
                 float pPos[3], pRot[4];
                 memcpy(pPos, e.partsPos, sizeof pPos);
                 memcpy(pRot, e.partsRot, sizeof pRot);
@@ -5676,7 +5693,7 @@ namespace coop {
             if (firing) ev.flags |= kFlameFiring;
             if (n) {
                 // first burst, or FlameBalls reset its counter (exe+1150620): every live ball is new
-                if (!g_fls.haveSerial || newest - g_fls.lastSerial < 0 || newest - g_fls.lastSerial > 4096) g_fls.lastSerial = newest - 32;
+                if (!g_fls.haveSerial || newest - g_fls.lastSerial < 0 || newest - g_fls.lastSerial > 4096) { g_fls.lastSerial = newest - 32; g_flHits = FlHits{}; }
                 ev.newest = static_cast<uint8_t>(newest);
                 int count = 0;
                 float origin[3] = {};
@@ -5846,6 +5863,9 @@ namespace coop {
                 TickGroundFlameSend();
             }
             const bool guard = net::hooks::AimFrameGuardInstalled();
+            static float s_last = 0.0f;
+            const float held = LosClockStopped() ? g_clock - s_last : 0.0f;   // the game stands still, g_clock does not
+            s_last = g_clock;
             for (int s = 0; s < kMaxNetPlayers; ++s) {
                 RemoteFlame& r = g_rfl[s];
                 if (!r.haveSeq) continue;
@@ -5866,6 +5886,7 @@ namespace coop {
                 // 2. the balls fly on
                 for (FlBall& b : r.balls) {
                     if (!b.used) continue;
+                    if (held > 0.0f) { b.born += held; continue; }
                     const float age = g_clock - b.born;
                     if (!wpn || age > kFlBallLife) { KillFlBall(b); continue; }
                     if (!b.fx || b.fx == ~0ull) continue;

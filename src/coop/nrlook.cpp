@@ -49,9 +49,9 @@ namespace coop::nrlook {
         void LoadRetailActorFilter()
         {
             if (g_actorFilter.loaded) return;
-            const std::string dir = coop::GameDir();
+            const std::filesystem::path dir = coop::GameDir();
             if (dir.empty()) return;
-            const std::string path = dir + "build/pc/main/actor97.txt";
+            const std::filesystem::path path = dir / "build/pc/main/actor97.txt";
             std::ifstream f(path, std::ios::binary);
             if (!f.is_open()) {
                 TO1_LOG("[look] WARNING: the game's character list (actor97.txt) could not be opened\n");

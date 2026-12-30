@@ -52,22 +52,22 @@ namespace to1log {
 			char env[128];
 			for (const char* var : { "USERNAME", "COMPUTERNAME" })
 				if (const DWORD l = GetEnvironmentVariableA(var, env, sizeof env); l && l < sizeof env) Hide(env, "<pc>");
-			char path[MAX_PATH];
-			const DWORD n = GetModuleFileNameA(nullptr, path, MAX_PATH);
+			wchar_t path[MAX_PATH];   // wide: a folder can have letters that this PC's code page lacks
+			const DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
 			if (n == 0 || n >= MAX_PATH) return;
-			char* slash = nullptr;
-			for (char* p = path; *p; ++p)
+			wchar_t* slash = nullptr;
+			for (wchar_t* p = path; *p; ++p)
 				if (*p == '\\' || *p == '/') slash = p;
 			if (!slash) return;
 			slash[1] = 0;
-			strcat_s(path, "tlou2-coop.log");
+			wcscat_s(path, L"tlou2-coop.log");
 			// Keep the previous game session's log as tlou2-coop.prev.log, so restarting the game
 			// (to check a save, after a crash) does not wipe what happened before.
-			char prev[MAX_PATH];
-			strcpy_s(prev, path);
-			strcpy_s(prev + (slash + 1 - path), MAX_PATH - (slash + 1 - path), "tlou2-coop.prev.log");
-			MoveFileExA(path, prev, MOVEFILE_REPLACE_EXISTING);
-			s_file = _fsopen(path, "w", _SH_DENYWR);
+			wchar_t prev[MAX_PATH];
+			wcscpy_s(prev, path);
+			wcscpy_s(prev + (slash + 1 - path), MAX_PATH - (slash + 1 - path), L"tlou2-coop.prev.log");
+			MoveFileExW(path, prev, MOVEFILE_REPLACE_EXISTING);
+			s_file = _wfsopen(path, L"w", _SH_DENYWR);
 		}
 
 		LPTOP_LEVEL_EXCEPTION_FILTER s_prevFilter = nullptr;

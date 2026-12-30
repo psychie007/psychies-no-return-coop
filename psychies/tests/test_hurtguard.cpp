@@ -411,6 +411,11 @@ static void WaveSpawnPlaces()
     CHECK(WavePlaces(map, 1, 3, 1, 1) == Ids({ 21, 22 }));                                                  // regions the game may use now come first
     CHECK(WavePlaces(map, 1, 1, 1, 1) == Ids({ 41, 42 }));                                                  // then any of the map
 
+    // a player stands just outside the game's region: another region with places 10 m off, also when the near one has more of them
+    CHECK(WavePlaces(map, 1, 7, 0, 0) == Ids({ 21, 22 }) && WavePlaces(map, 1, 1, 0, 1) == Ids({ 41, 42 }));
+    CHECK(WavePlaces({ { 1, 1, 3, 2.f }, { 2, 1, 3, 3.f }, { 3, 1, 3, 15.f }, { 4, 2, 3, 12.f } }, 1, 3, 0, 0) == Ids({ 4 }));
+    CHECK(WavePlaces({ { 1, 1, 3, 2.f }, { 2, 1, 3, 9.f } }, 1, 1, 0, 0) == Ids({ 1, 2 }));                     // nothing farther off anywhere: as the game has it
+
     // both players at opposite ends (regions 1 and 4): the middle one
     CHECK(WavePlaces(map, 4, 7, 5, 0) == Ids({ 21, 22 }) && WavePlaces(map, 1, 7, 5, 9) == Ids({ 21, 22 }));
 

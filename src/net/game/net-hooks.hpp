@@ -33,6 +33,8 @@ namespace net::hooks {
 	struct WeaponLookScope {
 		WeaponLookScope(uint64_t weaponId, uint64_t look);
 		~WeaponLookScope();
+	private:
+		bool* on_;
 	};
 	void ArmShotRay(int netSlot, const FireShotEvent& e);   // the partner's next copy shot flies this event's ray (if it has one)
 	void ClearPendingShot(int netSlot);
